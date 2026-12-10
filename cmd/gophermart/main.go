@@ -1,3 +1,50 @@
 package main
 
-func main() {}
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/astre-ash/gophermart/internal/app"
+	"github.com/astre-ash/gophermart/internal/config"
+	"github.com/astre-ash/gophermart/internal/logger"
+)
+
+func main() {
+	if err := run(); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+
+		fmt.Fprintf(os.Stderr, "gophermart: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cfg, err := config.Load(os.Args[1:], os.LookupEnv)
+	if err != nil {
+		return err
+	}
+
+	log, err := logger.New(cfg.LogLevel, os.Stdout)
+	if err != nil {
+		return fmt.Errorf("init logger: %w", err)
+	}
+
+	application := app.New(cfg, log, nil)
+	if err := application.Run(ctx); err != nil {
+		log.Error("application stopped with error", slog.Any("error", err))
+		return err
+	}
+
+	return nil
+}
