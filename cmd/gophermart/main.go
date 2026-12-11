@@ -13,6 +13,8 @@ import (
 	"github.com/astre-ash/gophermart/internal/app"
 	"github.com/astre-ash/gophermart/internal/config"
 	"github.com/astre-ash/gophermart/internal/logger"
+	"github.com/astre-ash/gophermart/internal/storage/postgres"
+	"github.com/astre-ash/gophermart/migrations"
 )
 
 func main() {
@@ -39,6 +41,17 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("init logger: %w", err)
 	}
+
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURI)
+	if err != nil {
+		return fmt.Errorf("connect postgres: %w", err)
+	}
+	defer pool.Close()
+
+	if err := postgres.Migrate(ctx, pool, migrations.FS); err != nil {
+		return fmt.Errorf("run migrations: %w", err)
+	}
+	log.Info("database connection established and migrations applied")
 
 	application := app.New(cfg, log, nil)
 	if err := application.Run(ctx); err != nil {
