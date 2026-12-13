@@ -14,6 +14,7 @@ import (
 	"github.com/astre-ash/gophermart/internal/config"
 	"github.com/astre-ash/gophermart/internal/logger"
 	"github.com/astre-ash/gophermart/internal/storage/postgres"
+	httpapi "github.com/astre-ash/gophermart/internal/transport/http"
 	"github.com/astre-ash/gophermart/migrations"
 )
 
@@ -53,7 +54,9 @@ func run() error {
 	}
 	log.Info("database connection established and migrations applied")
 
-	application := app.New(cfg, log, nil)
+	router := httpapi.NewRouter(log)
+
+	application := app.New(cfg, log, router)
 	if err := application.Run(ctx); err != nil {
 		log.Error("application stopped with error", slog.Any("error", err))
 		return err
