@@ -7,17 +7,21 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const (
 	defaultRunAddress = ":8080"
 	defaultLogLevel   = "info"
+	defaultJWTSecret  = "gophermart-dev-secret-change-in-prod"
+	defaultTokenTTL   = 24 * time.Hour
 )
 
 var (
 	ErrEmptyRunAddress   = errors.New("run address cannot be empty")
 	ErrEmptyDatabaseURI  = errors.New("database URI cannot be empty")
 	ErrInvalidAccrualURL = errors.New("invalid accrual system address")
+	ErrInvalidTokenTTL   = errors.New("invalid token TTL")
 )
 
 type Config struct {
@@ -25,6 +29,8 @@ type Config struct {
 	DatabaseURI          string
 	AccrualSystemAddress string
 	LogLevel             string
+	JWTSecret            string
+	TokenTTL             time.Duration
 }
 
 type LookupEnvFunc func(key string) (string, bool)
@@ -33,6 +39,8 @@ func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 	cfg := Config{
 		RunAddress: defaultRunAddress,
 		LogLevel:   defaultLogLevel,
+		JWTSecret:  defaultJWTSecret,
+		TokenTTL:   defaultTokenTTL,
 	}
 
 	fs := flag.NewFlagSet("gophermart", flag.ContinueOnError)
@@ -61,6 +69,18 @@ func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 		if val, ok := lookupEnv("LOG_LEVEL"); ok && strings.TrimSpace(val) != "" {
 			cfg.LogLevel = strings.ToLower(strings.TrimSpace(val))
 		}
+
+		if val, ok := lookupEnv("JWT_SECRET"); ok && strings.TrimSpace(val) != "" {
+			cfg.JWTSecret = val
+		}
+
+		if val, ok := lookupEnv("TOKEN_TTL"); ok && strings.TrimSpace(val) != "" {
+			ttl, err := time.ParseDuration(strings.TrimSpace(val))
+			if err != nil {
+				return Config{}, fmt.Errorf("%w: %w", ErrInvalidTokenTTL, err)
+			}
+			cfg.TokenTTL = ttl
+		}
 	}
 
 	cfg.RunAddress = strings.TrimSpace(cfg.RunAddress)
@@ -86,6 +106,10 @@ func (c Config) Validate() error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("%w: %q", ErrInvalidAccrualURL, c.AccrualSystemAddress)
 		}
+	}
+
+	if c.TokenTTL <= 0 {
+		return ErrInvalidTokenTTL
 	}
 
 	return nil

@@ -3,6 +3,7 @@ package config_test
 import (
 	"flag"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,8 @@ func TestLoad(t *testing.T) {
 				DatabaseURI:          "postgres://user:pass@localhost:5432/gophermart",
 				AccrualSystemAddress: "",
 				LogLevel:             "info",
+				JWTSecret:            "gophermart-dev-secret-change-in-prod",
+				TokenTTL:             24 * time.Hour,
 			},
 		},
 		{
@@ -52,6 +55,8 @@ func TestLoad(t *testing.T) {
 				DatabaseURI:          "postgres://localhost:5432/db",
 				AccrualSystemAddress: "http://localhost:8081",
 				LogLevel:             "info",
+				JWTSecret:            "gophermart-dev-secret-change-in-prod",
+				TokenTTL:             24 * time.Hour,
 			},
 		},
 		{
@@ -66,12 +71,16 @@ func TestLoad(t *testing.T) {
 				"DATABASE_URI":           "postgres://env-db",
 				"ACCRUAL_SYSTEM_ADDRESS": "https://accrual.internal/",
 				"LOG_LEVEL":              "DEBUG",
+				"JWT_SECRET":             "super-secret-key",
+				"TOKEN_TTL":              "2h",
 			}),
 			want: config.Config{
 				RunAddress:           ":7070",
 				DatabaseURI:          "postgres://env-db",
 				AccrualSystemAddress: "https://accrual.internal",
 				LogLevel:             "debug",
+				JWTSecret:            "super-secret-key",
+				TokenTTL:             2 * time.Hour,
 			},
 		},
 		{
@@ -84,6 +93,8 @@ func TestLoad(t *testing.T) {
 				RunAddress:  ":9000",
 				DatabaseURI: "postgres://flag-db",
 				LogLevel:    "info",
+				JWTSecret:   "gophermart-dev-secret-change-in-prod",
+				TokenTTL:    24 * time.Hour,
 			},
 		},
 		{
@@ -115,6 +126,22 @@ func TestLoad(t *testing.T) {
 			args:      []string{"-d", "postgres://db", "-r", "http://"},
 			lookupEnv: mapLookup(nil),
 			wantErrIs: config.ErrInvalidAccrualURL,
+		},
+		{
+			name: "invalid token TTL format returns ErrInvalidTokenTTL",
+			args: []string{"-d", "postgres://db"},
+			lookupEnv: mapLookup(map[string]string{
+				"TOKEN_TTL": "not-a-duration",
+			}),
+			wantErrIs: config.ErrInvalidTokenTTL,
+		},
+		{
+			name: "non-positive token TTL returns ErrInvalidTokenTTL",
+			args: []string{"-d", "postgres://db"},
+			lookupEnv: mapLookup(map[string]string{
+				"TOKEN_TTL": "-5m",
+			}),
+			wantErrIs: config.ErrInvalidTokenTTL,
 		},
 		{
 			name:      "unknown flag returns error",
