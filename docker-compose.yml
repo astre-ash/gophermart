@@ -3,9 +3,9 @@ services:
     image: postgres:17-alpine
     container_name: gophermart-postgres
     environment:
-      POSTGRES_USER: gophermart
-      POSTGRES_PASSWORD: gophermart
-      POSTGRES_DB: gophermart
+      POSTGRES_USER: ${POSTGRES_USER:-gophermart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gophermart}
+      POSTGRES_DB: ${POSTGRES_DB:-gophermart}
     ports:
       - "5432:5432"
     volumes:
