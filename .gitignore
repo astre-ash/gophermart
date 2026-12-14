@@ -30,3 +30,6 @@ lefthook-local.yml
 
 # Environment variables
 .env
+
+# Node.js / npm dependencies
+node_modules/
