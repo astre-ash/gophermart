@@ -5,7 +5,7 @@ import "errors"
 var (
 	ErrUserAlreadyExists  = errors.New("user already exists")
 	ErrInvalidCredentials = errors.New("invalid login or password")
-	ErrUnauthenticaded    = errors.New("user is not authenticated")
+	ErrUnauthenticated    = errors.New("user is not authenticated")
 	ErrUserNotFound       = errors.New("user not found")
 	ErrInvalidInput       = errors.New("invalid input")
 
