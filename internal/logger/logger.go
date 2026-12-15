@@ -1,3 +1,4 @@
+// Package logger configures structured application logging using the standard log/slog package.
 package logger
 
 import (
@@ -8,8 +9,12 @@ import (
 	"strings"
 )
 
+// ErrInvalidLevel is returned when an unsupported log level name is provided.
 var ErrInvalidLevel = errors.New("invalid log level")
 
+// New creates a structured JSON *slog.Logger writing to out with the given minimum level.
+// Supported level names are "debug", "info", "warn", and "error" (case-insensitive).
+// An empty level defaults to "info". If out is nil, io.Discard is used.
 func New(level string, out io.Writer) (*slog.Logger, error) {
 	if out == nil {
 		out = io.Discard
@@ -29,6 +34,7 @@ func New(level string, out io.Writer) (*slog.Logger, error) {
 
 func parseLevel(level string) (slog.Level, error) {
 	switch strings.ToLower(strings.TrimSpace(level)) {
+
 	case "", "info":
 		return slog.LevelInfo, nil
 
