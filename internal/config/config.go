@@ -1,3 +1,5 @@
+// Package config provides application configuration loading and validation
+// from command-line flags and environment variables.
 package config
 
 import (
@@ -18,23 +20,45 @@ const (
 )
 
 var (
-	ErrEmptyRunAddress   = errors.New("run address cannot be empty")
-	ErrEmptyDatabaseURI  = errors.New("database URI cannot be empty")
+	// ErrEmptyRunAddress is returned when the HTTP server listen address is empty.
+	ErrEmptyRunAddress = errors.New("run address cannot be empty")
+
+	// ErrEmptyDatabaseURI is returned when the PostgreSQL connection URI is not provided.
+	ErrEmptyDatabaseURI = errors.New("database URI cannot be empty")
+
+	// ErrInvalidAccrualURL is returned when the accrual system address is not a valid HTTP or HTTPS URL.
 	ErrInvalidAccrualURL = errors.New("invalid accrual system address")
-	ErrInvalidTokenTTL   = errors.New("invalid token TTL")
+
+	// ErrInvalidTokenTTL is returned when TOKEN_TTL cannot be parsed or is non-positive.
+	ErrInvalidTokenTTL = errors.New("invalid token TTL")
 )
 
+// Config holds the runtime configuration for the Gophermart service.
 type Config struct {
-	RunAddress           string
-	DatabaseURI          string
+	// RunAddress is the TCP address and port for the HTTP server (flag -a, env RUN_ADDRESS).
+	RunAddress string
+
+	// DatabaseURI is the PostgreSQL connection string (flag -d, env DATABASE_URI).
+	DatabaseURI string
+
+	// AccrualSystemAddress is the base URL of the external accrual system (flag -r, env ACCRUAL_SYSTEM_ADDRESS).
 	AccrualSystemAddress string
-	LogLevel             string
-	JWTSecret            string
-	TokenTTL             time.Duration
+
+	// LogLevel sets the minimum logging severity (env LOG_LEVEL: debug, info, warn, error).
+	LogLevel string
+
+	// JWTSecret is the HMAC signing key for authentication tokens (env JWT_SECRET).
+	JWTSecret string
+
+	// TokenTTL sets the lifetime of issued JWT access tokens (env TOKEN_TTL).
+	TokenTTL time.Duration
 }
 
+// LookupEnvFunc resolves an environment variable by key and reports whether it exists.
 type LookupEnvFunc func(key string) (string, bool)
 
+// Load parses configuration from CLI arguments and environment variables.
+// Non-empty environment variables override values provided via CLI flags.
 func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 	cfg := Config{
 		RunAddress: defaultRunAddress,
@@ -94,13 +118,16 @@ func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 	return cfg, nil
 }
 
+// Validate verifies that required configuration fields are set and well-formed.
 func (c Config) Validate() error {
 	if c.RunAddress == "" {
 		return ErrEmptyRunAddress
 	}
+
 	if c.DatabaseURI == "" {
 		return ErrEmptyDatabaseURI
 	}
+
 	if c.AccrualSystemAddress != "" {
 		u, err := url.Parse(c.AccrualSystemAddress)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
