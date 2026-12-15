@@ -16,10 +16,12 @@ import (
 
 const pgUniqueViolationCode = "23505"
 
+// UserRepository implements PostgreSQL persistence for user accounts.
 type UserRepository struct {
 	pool *pgxpool.Pool
 }
 
+// NewUserRepository creates a UserRepository backed by the provided pgx connection pool.
 func NewUserRepository(pool *pgxpool.Pool) (*UserRepository, error) {
 	if pool == nil {
 		return nil, ErrNilPool
@@ -27,6 +29,8 @@ func NewUserRepository(pool *pgxpool.Pool) (*UserRepository, error) {
 	return &UserRepository{pool: pool}, nil
 }
 
+// CreateUser persists a new user with the given unique login and bcrypt password hash.
+// It returns domain.ErrUserAlreadyExists when the login is already registered.
 func (r *UserRepository) CreateUser(ctx context.Context, login, passwordHash string) (domain.User, error) {
 	const query = `
 		INSERT INTO users (login, password_hash)
@@ -46,6 +50,8 @@ func (r *UserRepository) CreateUser(ctx context.Context, login, passwordHash str
 	return user, nil
 }
 
+// GetByLogin retrieves a user record by its unique login.
+// It returns domain.ErrUserNotFound if no matching user exists.
 func (r *UserRepository) GetByLogin(ctx context.Context, login string) (domain.User, error) {
 	const query = `
 		SELECT id, login, password_hash, balance::text, withdrawn::text, created_at

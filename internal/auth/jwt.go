@@ -11,7 +11,9 @@ import (
 )
 
 var (
-	ErrEmptySecret     = errors.New("jwt secret cannot be empty")
+	// ErrEmptySecret is returned when constructing a JWTManager with an empty signing key.
+	ErrEmptySecret = errors.New("jwt secret cannot be empty")
+	// ErrInvalidTokenTTL is returned when the token lifetime is non-positive.
 	ErrInvalidTokenTTL = errors.New("jwt token TTL must be positive")
 )
 
@@ -20,11 +22,13 @@ type tokenClaims struct {
 	jwt.RegisteredClaims
 }
 
+// JWTManager issues and validates HMAC-SHA256 signed JWT access tokens.
 type JWTManager struct {
 	secret []byte
 	ttl    time.Duration
 }
 
+// NewJWTManager constructs a JWTManager with the specified HMAC signing secret and token lifetime.
 func NewJWTManager(secret string, ttl time.Duration) (*JWTManager, error) {
 	if secret == "" {
 		return nil, ErrEmptySecret
@@ -38,6 +42,7 @@ func NewJWTManager(secret string, ttl time.Duration) (*JWTManager, error) {
 	}, nil
 }
 
+// Generate creates a signed JWT access token embedding userID.
 func (m *JWTManager) Generate(userID int64) (string, error) {
 	if userID <= 0 {
 		return "", fmt.Errorf("%w: user id must be positive", domain.ErrInvalidInput)
@@ -60,6 +65,8 @@ func (m *JWTManager) Generate(userID int64) (string, error) {
 	return signed, nil
 }
 
+// Parse verifies the JWT signature, algorithm, and expiration, returning the embedded user ID.
+// Any missing, invalid, or expired token returns domain.ErrUnauthenticated.
 func (m *JWTManager) Parse(tokenString string) (int64, error) {
 	if tokenString == "" {
 		return 0, domain.ErrUnauthenticated
