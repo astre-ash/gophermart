@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+// Timeout sets a request-scoped deadline on r.Context() for downstream handlers,
+// database queries, and service calls. Non-positive durations are ignored.
 func Timeout(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

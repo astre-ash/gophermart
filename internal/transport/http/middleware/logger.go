@@ -29,10 +29,13 @@ func (w *statusResponseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Unwrap exposes the underlying ResponseWriter for http.ResponseController.
 func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+// RequestLogger logs completed HTTP requests with method, path, status code,
+// response byte size, and duration using the provided slog.Logger.
 func RequestLogger(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
