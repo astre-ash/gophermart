@@ -1,3 +1,5 @@
+// Package http provides HTTP routing, middleware composition, and API handlers
+// for the Gophermart loyalty service.
 package http
 
 import (
@@ -13,6 +15,7 @@ import (
 
 const defaultRequestTimeout = 10 * time.Second
 
+// NewRouter builds and configures the root HTTP handler with global middlewares.
 func NewRouter(log *slog.Logger) stdhttp.Handler {
 	r := chi.NewRouter()
 
