@@ -11,16 +11,16 @@ SHELL := /bin/bash
 .PHONY: build test-race clean run env-up env-down dev
 
 build:
-	@echo "Компиляция сервера в папку bin/..."
+	@echo "Building server binary to bin/..."
 	@mkdir -p bin
 	go build -o ./bin/gophermart ./cmd/gophermart
 
 test-race:
-	@echo "Запуск проверки на состояние гонки (race detector)..."
+	@echo "Running tests with race detector..."
 	go test -v -race ./...
 
 clean:
-	@echo "Очистка скомпилированных файлов..."
+	@echo "Cleaning build artifacts..."
 	rm -rf bin
 
 run:
