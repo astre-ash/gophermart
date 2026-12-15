@@ -1,3 +1,4 @@
+// Package postgres provides PostgreSQL connection pooling and schema migration utilities.
 package postgres
 
 import (
@@ -21,11 +22,17 @@ const (
 )
 
 var (
-	ErrEmptyDSN        = errors.New("database DSN cannot be empty")
-	ErrNilPool         = errors.New("database pool cannot be nil")
+	// ErrEmptyDSN is returned when the PostgreSQL connection string is empty.
+	ErrEmptyDSN = errors.New("database DSN cannot be empty")
+
+	// ErrNilPool is returned when a nil connection pool is passed to a database helper.
+	ErrNilPool = errors.New("database pool cannot be nil")
+
+	// ErrNilMigrationsFS is returned when a nil filesystem is passed to Migrate.
 	ErrNilMigrationsFS = errors.New("migrations filesystem cannot be nil")
 )
 
+// NewPool creates, configures, and verifies a PostgreSQL connection pool using pgxpool.
 func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	if dsn == "" {
 		return nil, ErrEmptyDSN
@@ -56,6 +63,8 @@ func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// Migrate applies all pending up-migrations from fsys to the PostgreSQL database
+// using a session-level advisory lock to prevent concurrent migration races.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	if pool == nil {
 		return ErrNilPool
