@@ -13,6 +13,7 @@ import (
 var (
 	// ErrEmptySecret is returned when constructing a JWTManager with an empty signing key.
 	ErrEmptySecret = errors.New("jwt secret cannot be empty")
+
 	// ErrInvalidTokenTTL is returned when the token lifetime is non-positive.
 	ErrInvalidTokenTTL = errors.New("jwt token TTL must be positive")
 )
