@@ -15,11 +15,18 @@ import (
 
 const defaultRequestTimeout = 10 * time.Second
 
-// NewRouter builds and configures the root HTTP handler with global middlewares.
-func NewRouter(log *slog.Logger) stdhttp.Handler {
+// RouterDeps groups all HTTP-layer dependencies required to construct the root router.
+type RouterDeps struct {
+	Logger      *slog.Logger
+	AuthService AuthService
+	TokenParser middleware.TokenParser
+}
+
+// NewRouter builds and configures the root HTTP handler with global middlewares and routes.
+func NewRouter(deps RouterDeps) stdhttp.Handler {
 	r := chi.NewRouter()
 
-	r.Use(middleware.RequestLogger(log))
+	r.Use(middleware.RequestLogger(deps.Logger))
 	r.Use(chimw.Recoverer)
 	r.Use(middleware.Timeout(defaultRequestTimeout))
 	r.Use(middleware.Gzip)
@@ -29,6 +36,12 @@ func NewRouter(log *slog.Logger) stdhttp.Handler {
 		w.WriteHeader(stdhttp.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+
+	if deps.AuthService != nil {
+		authHandler := NewAuthHandler(deps.AuthService, deps.Logger)
+		r.Post("/api/user/register", authHandler.Register)
+		r.Post("/api/user/login", authHandler.Login)
+	}
 
 	return r
 }

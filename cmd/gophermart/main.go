@@ -11,9 +11,13 @@ import (
 	"os/signal"
 	"syscall"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/astre-ash/gophermart/internal/app"
+	"github.com/astre-ash/gophermart/internal/auth"
 	"github.com/astre-ash/gophermart/internal/config"
 	"github.com/astre-ash/gophermart/internal/logger"
+	"github.com/astre-ash/gophermart/internal/service"
 	"github.com/astre-ash/gophermart/internal/storage/postgres"
 	httpapi "github.com/astre-ash/gophermart/internal/transport/http"
 	"github.com/astre-ash/gophermart/migrations"
@@ -24,7 +28,6 @@ func main() {
 		if errors.Is(err, flag.ErrHelp) {
 			os.Exit(0)
 		}
-
 		fmt.Fprintf(os.Stderr, "gophermart: %v\n", err)
 		os.Exit(1)
 	}
@@ -55,7 +58,27 @@ func run() error {
 	}
 	log.Info("database connection established and migrations applied")
 
-	router := httpapi.NewRouter(log)
+	userRepo, err := postgres.NewUserRepository(pool)
+	if err != nil {
+		return fmt.Errorf("init user repository: %w", err)
+	}
+
+	hasher := auth.NewBcryptHasher(bcrypt.DefaultCost)
+	jwtManager, err := auth.NewJWTManager(cfg.JWTSecret, cfg.TokenTTL)
+	if err != nil {
+		return fmt.Errorf("init jwt manager: %w", err)
+	}
+
+	authService, err := service.NewAuthService(userRepo, hasher, jwtManager)
+	if err != nil {
+		return fmt.Errorf("init auth service: %w", err)
+	}
+
+	router := httpapi.NewRouter(httpapi.RouterDeps{
+		Logger:      log,
+		AuthService: authService,
+		TokenParser: jwtManager,
+	})
 
 	application := app.New(cfg, log, router)
 	if err := application.Run(ctx); err != nil {

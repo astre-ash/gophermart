@@ -2,9 +2,11 @@ package http_test
 
 import (
 	"compress/gzip"
+	"context"
 	"io"
 	stdhttp "net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,7 +18,16 @@ import (
 func TestNewRouter(t *testing.T) {
 	t.Parallel()
 
-	router := httpapi.NewRouter(nil)
+	router := httpapi.NewRouter(httpapi.RouterDeps{
+		AuthService: &stubAuthService{
+			registerFn: func(ctx context.Context, login, password string) (string, error) {
+				return "router-token", nil
+			},
+			loginFn: func(ctx context.Context, login, password string) (string, error) {
+				return "router-token", nil
+			},
+		},
+	})
 
 	t.Run("GET /health returns 200 JSON", func(t *testing.T) {
 		t.Parallel()
@@ -61,6 +72,32 @@ func TestNewRouter(t *testing.T) {
 		body, err := io.ReadAll(gz)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"status":"ok"}`, string(body))
+	})
+
+	t.Run("POST /api/user/register routes to AuthHandler", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(stdhttp.MethodPost, "/api/user/register", strings.NewReader(`{"login":"u","password":"p"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+
+		router.ServeHTTP(rec, req)
+
+		assert.Equal(t, stdhttp.StatusOK, rec.Code)
+		assert.Equal(t, "Bearer router-token", rec.Header().Get("Authorization"))
+	})
+
+	t.Run("POST /api/user/login routes to AuthHandler", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(stdhttp.MethodPost, "/api/user/login", strings.NewReader(`{"login":"u","password":"p"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+
+		router.ServeHTTP(rec, req)
+
+		assert.Equal(t, stdhttp.StatusOK, rec.Code)
+		assert.Equal(t, "Bearer router-token", rec.Header().Get("Authorization"))
 	})
 
 	t.Run("unknown route returns 404", func(t *testing.T) {
