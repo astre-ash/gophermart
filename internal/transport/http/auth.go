@@ -56,8 +56,10 @@ func (h *AuthHandler) Register(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		switch {
 		case errors.Is(err, domain.ErrInvalidInput):
 			w.WriteHeader(stdhttp.StatusBadRequest)
+
 		case errors.Is(err, domain.ErrUserAlreadyExists):
 			w.WriteHeader(stdhttp.StatusConflict)
+
 		default:
 			h.log.ErrorContext(r.Context(), "failed to register user", slog.Any("error", err))
 			w.WriteHeader(stdhttp.StatusInternalServerError)
@@ -81,8 +83,10 @@ func (h *AuthHandler) Login(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		switch {
 		case errors.Is(err, domain.ErrInvalidInput):
 			w.WriteHeader(stdhttp.StatusBadRequest)
+
 		case errors.Is(err, domain.ErrInvalidCredentials):
 			w.WriteHeader(stdhttp.StatusUnauthorized)
+
 		default:
 			h.log.ErrorContext(r.Context(), "failed to login user", slog.Any("error", err))
 			w.WriteHeader(stdhttp.StatusInternalServerError)
@@ -103,12 +107,14 @@ func decodeAuthRequest(w stdhttp.ResponseWriter, r *stdhttp.Request) (authReques
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&req); err != nil {
 		w.WriteHeader(stdhttp.StatusBadRequest)
+
 		return authRequest{}, false
 	}
 
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		w.WriteHeader(stdhttp.StatusBadRequest)
+
 		return authRequest{}, false
 	}
 
@@ -117,6 +123,7 @@ func decodeAuthRequest(w stdhttp.ResponseWriter, r *stdhttp.Request) (authReques
 
 func writeAuthSuccess(w stdhttp.ResponseWriter, token string) {
 	w.Header().Set("Authorization", "Bearer "+token)
+
 	stdhttp.SetCookie(w, &stdhttp.Cookie{
 		Name:     middleware.AuthCookieName,
 		Value:    token,
@@ -124,5 +131,6 @@ func writeAuthSuccess(w stdhttp.ResponseWriter, token string) {
 		HttpOnly: true,
 		SameSite: stdhttp.SameSiteLaxMode,
 	})
+
 	w.WriteHeader(stdhttp.StatusOK)
 }
