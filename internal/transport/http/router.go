@@ -17,9 +17,10 @@ const defaultRequestTimeout = 10 * time.Second
 
 // RouterDeps groups all HTTP-layer dependencies required to construct the root router.
 type RouterDeps struct {
-	Logger      *slog.Logger
-	AuthService AuthService
-	TokenParser middleware.TokenParser
+	Logger       *slog.Logger
+	AuthService  AuthService
+	OrderService OrderService
+	TokenParser  middleware.TokenParser
 }
 
 // NewRouter builds and configures the root HTTP handler with global middlewares and routes.
@@ -42,6 +43,16 @@ func NewRouter(deps RouterDeps) stdhttp.Handler {
 		r.Post("/api/user/register", authHandler.Register)
 		r.Post("/api/user/login", authHandler.Login)
 	}
+
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.Auth(deps.TokenParser))
+
+		if deps.OrderService != nil {
+			ordersHandler := NewOrdersHandler(deps.OrderService, deps.Logger)
+			r.Post("/api/user/orders", ordersHandler.Upload)
+			r.Get("/api/user/orders", ordersHandler.List)
+		}
+	})
 
 	return r
 }

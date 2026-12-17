@@ -63,6 +63,11 @@ func run() error {
 		return fmt.Errorf("init user repository: %w", err)
 	}
 
+	orderRepo, err := postgres.NewOrderRepository(pool)
+	if err != nil {
+		return fmt.Errorf("init order repository: %w", err)
+	}
+
 	hasher := auth.NewBcryptHasher(bcrypt.DefaultCost)
 	jwtManager, err := auth.NewJWTManager(cfg.JWTSecret, cfg.TokenTTL)
 	if err != nil {
@@ -74,10 +79,16 @@ func run() error {
 		return fmt.Errorf("init auth service: %w", err)
 	}
 
+	orderService, err := service.NewOrderService(orderRepo)
+	if err != nil {
+		return fmt.Errorf("init order service: %w", err)
+	}
+
 	router := httpapi.NewRouter(httpapi.RouterDeps{
-		Logger:      log,
-		AuthService: authService,
-		TokenParser: jwtManager,
+		Logger:       log,
+		AuthService:  authService,
+		OrderService: orderService,
+		TokenParser:  jwtManager,
 	})
 
 	application := app.New(cfg, log, router)
