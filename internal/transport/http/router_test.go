@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -44,6 +45,19 @@ func TestNewRouter(t *testing.T) {
 				return nil
 			},
 			listFn: func(ctx context.Context, userID int64) ([]domain.Order, error) {
+				return nil, nil
+			},
+		},
+		BalanceService: &stubBalanceService{
+			getBalanceFn: func(ctx context.Context, userID int64) (domain.Balance, error) {
+				assert.Equal(t, int64(11), userID)
+				return domain.Balance{Current: decimal.NewFromInt(100), Withdrawn: decimal.Zero}, nil
+			},
+			withdrawFn: func(ctx context.Context, userID int64, orderNumber string, amount decimal.Decimal) error {
+				assert.Equal(t, int64(11), userID)
+				return nil
+			},
+			listWithdrawalsFn: func(ctx context.Context, userID int64) ([]domain.Withdrawal, error) {
 				return nil, nil
 			},
 		},
@@ -120,34 +134,47 @@ func TestNewRouter(t *testing.T) {
 		assert.Equal(t, "Bearer router-token", rec.Header().Get("Authorization"))
 	})
 
-	t.Run("protected order routes reject unauthenticated requests with 401", func(t *testing.T) {
+	t.Run("protected routes reject unauthenticated requests with 401", func(t *testing.T) {
 		t.Parallel()
 
-		reqPost := httptest.NewRequest(stdhttp.MethodPost, "/api/user/orders", strings.NewReader("12345678903"))
-		recPost := httptest.NewRecorder()
-		router.ServeHTTP(recPost, reqPost)
-		assert.Equal(t, stdhttp.StatusUnauthorized, recPost.Code)
+		reqs := []*stdhttp.Request{
+			httptest.NewRequest(stdhttp.MethodPost, "/api/user/orders", strings.NewReader("12345678903")),
+			httptest.NewRequest(stdhttp.MethodGet, "/api/user/orders", nil),
+			httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil),
+			httptest.NewRequest(stdhttp.MethodPost, "/api/user/balance/withdraw", strings.NewReader(`{"order":"2377225624","sum":10}`)),
+			httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil),
+		}
 
-		reqGet := httptest.NewRequest(stdhttp.MethodGet, "/api/user/orders", nil)
-		recGet := httptest.NewRecorder()
-		router.ServeHTTP(recGet, reqGet)
-		assert.Equal(t, stdhttp.StatusUnauthorized, recGet.Code)
+		for _, req := range reqs {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			assert.Equal(t, stdhttp.StatusUnauthorized, rec.Code, "expected 401 for %s %s", req.Method, req.URL.Path)
+		}
 	})
 
-	t.Run("protected order routes accept valid Bearer token", func(t *testing.T) {
+	t.Run("protected order and balance routes accept valid Bearer token", func(t *testing.T) {
 		t.Parallel()
 
-		reqPost := httptest.NewRequest(stdhttp.MethodPost, "/api/user/orders", strings.NewReader("12345678903"))
-		reqPost.Header.Set("Authorization", "Bearer valid-token")
-		recPost := httptest.NewRecorder()
-		router.ServeHTTP(recPost, reqPost)
-		assert.Equal(t, stdhttp.StatusAccepted, recPost.Code)
+		cases := []struct {
+			method string
+			path   string
+			body   string
+			want   int
+		}{
+			{stdhttp.MethodPost, "/api/user/orders", "12345678903", stdhttp.StatusAccepted},
+			{stdhttp.MethodGet, "/api/user/orders", "", stdhttp.StatusNoContent},
+			{stdhttp.MethodGet, "/api/user/balance", "", stdhttp.StatusOK},
+			{stdhttp.MethodPost, "/api/user/balance/withdraw", `{"order":"2377225624","sum":10}`, stdhttp.StatusOK},
+			{stdhttp.MethodGet, "/api/user/withdrawals", "", stdhttp.StatusNoContent},
+		}
 
-		reqGet := httptest.NewRequest(stdhttp.MethodGet, "/api/user/orders", nil)
-		reqGet.Header.Set("Authorization", "Bearer valid-token")
-		recGet := httptest.NewRecorder()
-		router.ServeHTTP(recGet, reqGet)
-		assert.Equal(t, stdhttp.StatusNoContent, recGet.Code)
+		for _, tc := range cases {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer valid-token")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			assert.Equal(t, tc.want, rec.Code, "unexpected status for %s %s", tc.method, tc.path)
+		}
 	})
 
 	t.Run("unknown route returns 404", func(t *testing.T) {

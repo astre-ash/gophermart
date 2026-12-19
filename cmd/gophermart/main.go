@@ -68,6 +68,11 @@ func run() error {
 		return fmt.Errorf("init order repository: %w", err)
 	}
 
+	balanceRepo, err := postgres.NewBalanceRepository(pool)
+	if err != nil {
+		return fmt.Errorf("init balance repository: %w", err)
+	}
+
 	hasher := auth.NewBcryptHasher(bcrypt.DefaultCost)
 	jwtManager, err := auth.NewJWTManager(cfg.JWTSecret, cfg.TokenTTL)
 	if err != nil {
@@ -84,11 +89,17 @@ func run() error {
 		return fmt.Errorf("init order service: %w", err)
 	}
 
+	balanceService, err := service.NewBalanceService(balanceRepo)
+	if err != nil {
+		return fmt.Errorf("init balance service: %w", err)
+	}
+
 	router := httpapi.NewRouter(httpapi.RouterDeps{
-		Logger:       log,
-		AuthService:  authService,
-		OrderService: orderService,
-		TokenParser:  jwtManager,
+		Logger:         log,
+		AuthService:    authService,
+		OrderService:   orderService,
+		BalanceService: balanceService,
+		TokenParser:    jwtManager,
 	})
 
 	application := app.New(cfg, log, router)
