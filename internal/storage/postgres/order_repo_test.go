@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -93,4 +94,66 @@ func TestOrderRepository_Integration(t *testing.T) {
 	assert.Equal(t, orderNum1, orders[1].Number)
 	assert.Equal(t, domain.OrderStatusNew, orders[1].Status)
 	assert.Nil(t, orders[1].Accrual)
+}
+
+func TestOrderRepository_AccrualLifecycle_Integration(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URI")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URI is not set; skipping PostgreSQL integration test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := postgres.NewPool(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	require.NoError(t, postgres.Migrate(ctx, pool, migrations.FS))
+
+	userRepo, err := postgres.NewUserRepository(pool)
+	require.NoError(t, err)
+	orderRepo, err := postgres.NewOrderRepository(pool)
+	require.NoError(t, err)
+	balanceRepo, err := postgres.NewBalanceRepository(pool)
+	require.NoError(t, err)
+
+	suffix := time.Now().UnixNano()
+	user, err := userRepo.CreateUser(ctx, fmt.Sprintf("accrual_u_%d", suffix), "hash")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", user.ID)
+	})
+
+	numProcessed := fmt.Sprintf("%d11", suffix)
+	numInvalid := fmt.Sprintf("%d22", suffix)
+
+	_, err = orderRepo.CreateOrder(ctx, user.ID, numProcessed)
+	require.NoError(t, err)
+	_, err = orderRepo.CreateOrder(ctx, user.ID, numInvalid)
+	require.NoError(t, err)
+
+	pending, err := orderRepo.GetPendingOrders(ctx, 100)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(pending), 2)
+
+	require.NoError(t, orderRepo.UpdateOrderAccrual(ctx, numProcessed, domain.OrderStatusProcessing, nil))
+
+	accrualVal := decimal.RequireFromString("500.5")
+	require.NoError(t, orderRepo.UpdateOrderAccrual(ctx, numProcessed, domain.OrderStatusProcessed, &accrualVal))
+
+	require.NoError(t, orderRepo.UpdateOrderAccrual(ctx, numProcessed, domain.OrderStatusProcessed, &accrualVal))
+
+	require.NoError(t, orderRepo.UpdateOrderAccrual(ctx, numInvalid, domain.OrderStatusInvalid, nil))
+
+	bal, err := balanceRepo.GetBalance(ctx, user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "500.5", bal.Current.String())
+
+	pendingAfter, err := orderRepo.GetPendingOrders(ctx, 100)
+	require.NoError(t, err)
+	for _, o := range pendingAfter {
+		assert.NotEqual(t, numProcessed, o.Number)
+		assert.NotEqual(t, numInvalid, o.Number)
+	}
 }

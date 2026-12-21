@@ -13,6 +13,8 @@ import (
 	"github.com/astre-ash/gophermart/internal/domain"
 )
 
+const defaultPendingOrdersLimit = 100
+
 // OrderRepository implements PostgreSQL persistence for customer orders.
 type OrderRepository struct {
 	pool *pgxpool.Pool
@@ -86,6 +88,126 @@ func (r *OrderRepository) GetOrdersByUserID(ctx context.Context, userID int64) (
 	}
 
 	return orders, nil
+}
+
+// GetPendingOrders returns up to limit orders that are in non-final statuses (NEW or PROCESSING),
+// ordered from oldest to newest.
+func (r *OrderRepository) GetPendingOrders(ctx context.Context, limit int) ([]domain.Order, error) {
+	if limit <= 0 {
+		limit = defaultPendingOrdersLimit
+	}
+
+	const query = `
+		SELECT number, user_id, status, accrual::text, uploaded_at
+		FROM orders
+		WHERE status IN ('NEW', 'PROCESSING')
+		ORDER BY uploaded_at ASC
+		LIMIT $1
+	`
+
+	rows, err := r.pool.Query(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query pending orders: %w", err)
+	}
+	defer rows.Close()
+
+	var orders []domain.Order
+	for rows.Next() {
+		order, err := scanOrder(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan pending order row: %w", err)
+		}
+		orders = append(orders, order)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending order rows: %w", err)
+	}
+
+	return orders, nil
+}
+
+// UpdateOrderAccrual atomically updates an order's status and optional accrual,
+// crediting the user's balance when the order transitions into PROCESSED with positive accrual.
+// Finalized orders (INVALID or PROCESSED) are left unchanged to ensure idempotency.
+func (r *OrderRepository) UpdateOrderAccrual(
+	ctx context.Context,
+	number string,
+	status domain.OrderStatus,
+	accrual *decimal.Decimal,
+) error {
+	if !status.IsValid() {
+		return fmt.Errorf("%w: invalid order status %q", domain.ErrInvalidInput, status)
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin order accrual tx: %w", err)
+	}
+	defer func() {
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		_ = tx.Rollback(rbCtx)
+	}()
+
+	const lockOrderQuery = `
+		SELECT user_id, status
+		FROM orders
+		WHERE number = $1
+		FOR UPDATE
+	`
+
+	var (
+		userID        int64
+		currentStatus string
+	)
+	if err := tx.QueryRow(ctx, lockOrderQuery, number).Scan(&userID, &currentStatus); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrOrderNotFound
+		}
+		return fmt.Errorf("lock order %s: %w", number, err)
+	}
+
+	current := domain.OrderStatus(currentStatus)
+	if current.IsFinal() {
+		return nil
+	}
+	if current == status && !status.IsFinal() {
+		return nil
+	}
+
+	var accrualArg *string
+	if status == domain.OrderStatusProcessed && accrual != nil && accrual.IsPositive() {
+		val := accrual.String()
+		accrualArg = &val
+	}
+
+	const updateOrderQuery = `
+		UPDATE orders
+		SET status = $1,
+		    accrual = $2::numeric
+		WHERE number = $3
+	`
+	if _, err := tx.Exec(ctx, updateOrderQuery, string(status), accrualArg, number); err != nil {
+		return fmt.Errorf("update order %s: %w", number, err)
+	}
+
+	if accrualArg != nil {
+		const creditBalanceQuery = `
+			UPDATE users
+			SET balance = balance + $1::numeric
+			WHERE id = $2
+		`
+		if _, err := tx.Exec(ctx, creditBalanceQuery, *accrualArg, userID); err != nil {
+			return fmt.Errorf("credit balance for user %d: %w", userID, err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit order accrual tx: %w", err)
+	}
+
+	return nil
 }
 
 func scanOrder(row pgx.Row) (domain.Order, error) {
