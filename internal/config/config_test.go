@@ -40,6 +40,8 @@ func TestLoad(t *testing.T) {
 				LogLevel:             "info",
 				JWTSecret:            "gophermart-dev-secret-change-in-prod",
 				TokenTTL:             24 * time.Hour,
+				AccrualPollInterval:  1 * time.Second,
+				AccrualWorkers:       5,
 			},
 		},
 		{
@@ -57,6 +59,8 @@ func TestLoad(t *testing.T) {
 				LogLevel:             "info",
 				JWTSecret:            "gophermart-dev-secret-change-in-prod",
 				TokenTTL:             24 * time.Hour,
+				AccrualPollInterval:  1 * time.Second,
+				AccrualWorkers:       5,
 			},
 		},
 		{
@@ -73,6 +77,8 @@ func TestLoad(t *testing.T) {
 				"LOG_LEVEL":              "DEBUG",
 				"JWT_SECRET":             "super-secret-key",
 				"TOKEN_TTL":              "2h",
+				"ACCRUAL_POLL_INTERVAL":  "500ms",
+				"ACCRUAL_WORKERS":        "8",
 			}),
 			want: config.Config{
 				RunAddress:           ":7070",
@@ -81,6 +87,8 @@ func TestLoad(t *testing.T) {
 				LogLevel:             "debug",
 				JWTSecret:            "super-secret-key",
 				TokenTTL:             2 * time.Hour,
+				AccrualPollInterval:  500 * time.Millisecond,
+				AccrualWorkers:       8,
 			},
 		},
 		{
@@ -90,11 +98,13 @@ func TestLoad(t *testing.T) {
 				"RUN_ADDRESS": "   ",
 			}),
 			want: config.Config{
-				RunAddress:  ":9000",
-				DatabaseURI: "postgres://flag-db",
-				LogLevel:    "info",
-				JWTSecret:   "gophermart-dev-secret-change-in-prod",
-				TokenTTL:    24 * time.Hour,
+				RunAddress:          ":9000",
+				DatabaseURI:         "postgres://flag-db",
+				LogLevel:            "info",
+				JWTSecret:           "gophermart-dev-secret-change-in-prod",
+				TokenTTL:            24 * time.Hour,
+				AccrualPollInterval: 1 * time.Second,
+				AccrualWorkers:      5,
 			},
 		},
 		{
@@ -142,6 +152,22 @@ func TestLoad(t *testing.T) {
 				"TOKEN_TTL": "-5m",
 			}),
 			wantErrIs: config.ErrInvalidTokenTTL,
+		},
+		{
+			name: "invalid worker count returns ErrInvalidWorkerConfig",
+			args: []string{"-d", "postgres://db"},
+			lookupEnv: mapLookup(map[string]string{
+				"ACCRUAL_WORKERS": "0",
+			}),
+			wantErrIs: config.ErrInvalidWorkerConfig,
+		},
+		{
+			name: "invalid poll interval returns ErrInvalidWorkerConfig",
+			args: []string{"-d", "postgres://db"},
+			lookupEnv: mapLookup(map[string]string{
+				"ACCRUAL_POLL_INTERVAL": "bad",
+			}),
+			wantErrIs: config.ErrInvalidWorkerConfig,
 		},
 		{
 			name:      "unknown flag returns error",

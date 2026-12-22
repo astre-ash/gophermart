@@ -8,15 +8,18 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	defaultRunAddress = ":8080"
-	defaultLogLevel   = "info"
-	defaultJWTSecret  = "gophermart-dev-secret-change-in-prod"
-	defaultTokenTTL   = 24 * time.Hour
+	defaultRunAddress          = ":8080"
+	defaultLogLevel            = "info"
+	defaultJWTSecret           = "gophermart-dev-secret-change-in-prod"
+	defaultTokenTTL            = 24 * time.Hour
+	defaultAccrualPollInterval = 1 * time.Second
+	defaultAccrualWorkers      = 5
 )
 
 var (
@@ -31,6 +34,9 @@ var (
 
 	// ErrInvalidTokenTTL is returned when TOKEN_TTL cannot be parsed or is non-positive.
 	ErrInvalidTokenTTL = errors.New("invalid token TTL")
+
+	// ErrInvalidWorkerConfig is returned when accrual worker polling parameters are invalid.
+	ErrInvalidWorkerConfig = errors.New("invalid accrual worker configuration")
 )
 
 // Config holds the runtime configuration for the Gophermart service.
@@ -52,6 +58,12 @@ type Config struct {
 
 	// TokenTTL sets the lifetime of issued JWT access tokens (env TOKEN_TTL).
 	TokenTTL time.Duration
+
+	// AccrualPollInterval defines how often the background worker polls pending orders (env ACCRUAL_POLL_INTERVAL).
+	AccrualPollInterval time.Duration
+
+	// AccrualWorkers defines the concurrency of background accrual requests (env ACCRUAL_WORKERS).
+	AccrualWorkers int
 }
 
 // LookupEnvFunc resolves an environment variable by key and reports whether it exists.
@@ -61,10 +73,12 @@ type LookupEnvFunc func(key string) (string, bool)
 // Non-empty environment variables override values provided via CLI flags.
 func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 	cfg := Config{
-		RunAddress: defaultRunAddress,
-		LogLevel:   defaultLogLevel,
-		JWTSecret:  defaultJWTSecret,
-		TokenTTL:   defaultTokenTTL,
+		RunAddress:          defaultRunAddress,
+		LogLevel:            defaultLogLevel,
+		JWTSecret:           defaultJWTSecret,
+		TokenTTL:            defaultTokenTTL,
+		AccrualPollInterval: defaultAccrualPollInterval,
+		AccrualWorkers:      defaultAccrualWorkers,
 	}
 
 	fs := flag.NewFlagSet("gophermart", flag.ContinueOnError)
@@ -105,6 +119,22 @@ func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 			}
 			cfg.TokenTTL = ttl
 		}
+
+		if val, ok := lookupEnv("ACCRUAL_POLL_INTERVAL"); ok && strings.TrimSpace(val) != "" {
+			d, err := time.ParseDuration(strings.TrimSpace(val))
+			if err != nil {
+				return Config{}, fmt.Errorf("%w: %w", ErrInvalidWorkerConfig, err)
+			}
+			cfg.AccrualPollInterval = d
+		}
+
+		if val, ok := lookupEnv("ACCRUAL_WORKERS"); ok && strings.TrimSpace(val) != "" {
+			n, err := strconv.Atoi(strings.TrimSpace(val))
+			if err != nil {
+				return Config{}, fmt.Errorf("%w: %w", ErrInvalidWorkerConfig, err)
+			}
+			cfg.AccrualWorkers = n
+		}
 	}
 
 	cfg.RunAddress = strings.TrimSpace(cfg.RunAddress)
@@ -137,6 +167,10 @@ func (c Config) Validate() error {
 
 	if c.TokenTTL <= 0 {
 		return ErrInvalidTokenTTL
+	}
+
+	if c.AccrualPollInterval <= 0 || c.AccrualWorkers <= 0 {
+		return ErrInvalidWorkerConfig
 	}
 
 	return nil

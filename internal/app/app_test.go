@@ -81,3 +81,51 @@ func TestApp_Serve_GracefulShutdown(t *testing.T) {
 		t.Fatal("timed out waiting for app.Serve to exit")
 	}
 }
+
+type stubRunner struct {
+	started chan struct{}
+	stopped chan struct{}
+}
+
+func (r *stubRunner) Run(ctx context.Context) error {
+	close(r.started)
+	<-ctx.Done()
+	close(r.stopped)
+	return nil
+}
+
+func TestApp_Serve_StopsBackgroundRunner(t *testing.T) {
+	t.Parallel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	runner := &stubRunner{
+		started: make(chan struct{}),
+		stopped: make(chan struct{}),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	application := app.New(config.Config{RunAddress: ln.Addr().String()}, nil, nil, runner)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- application.Serve(ctx, ln)
+	}()
+
+	<-runner.started
+	cancel()
+
+	select {
+	case serveErr := <-done:
+		require.NoError(t, serveErr)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for app.Serve to stop")
+	}
+
+	select {
+	case <-runner.stopped:
+	default:
+		t.Fatal("expected background runner to finish before Serve returned")
+	}
+}

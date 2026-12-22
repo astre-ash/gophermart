@@ -10,18 +10,23 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/astre-ash/gophermart/internal/app"
 	"github.com/astre-ash/gophermart/internal/auth"
+	"github.com/astre-ash/gophermart/internal/clients/accrual"
 	"github.com/astre-ash/gophermart/internal/config"
 	"github.com/astre-ash/gophermart/internal/logger"
 	"github.com/astre-ash/gophermart/internal/service"
 	"github.com/astre-ash/gophermart/internal/storage/postgres"
 	httpapi "github.com/astre-ash/gophermart/internal/transport/http"
+	"github.com/astre-ash/gophermart/internal/worker"
 	"github.com/astre-ash/gophermart/migrations"
 )
+
+const defaultAccrualHTTPTimeout = 5 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -94,6 +99,28 @@ func run() error {
 		return fmt.Errorf("init balance service: %w", err)
 	}
 
+	var runners []app.BackgroundRunner
+	if cfg.AccrualSystemAddress != "" {
+		accrualClient, err := accrual.NewClient(cfg.AccrualSystemAddress, defaultAccrualHTTPTimeout)
+		if err != nil {
+			return fmt.Errorf("init accrual client: %w", err)
+		}
+
+		accrualWorker, err := worker.NewAccrualWorker(orderRepo, accrualClient, log, worker.Config{
+			PollInterval: cfg.AccrualPollInterval,
+			BatchLimit:   50,
+			Workers:      cfg.AccrualWorkers,
+		})
+
+		if err != nil {
+			return fmt.Errorf("init accrual worker: %w", err)
+		}
+
+		runners = append(runners, accrualWorker)
+	} else {
+		log.Warn("accrual system address is not configured; background worker disabled")
+	}
+
 	router := httpapi.NewRouter(httpapi.RouterDeps{
 		Logger:         log,
 		AuthService:    authService,
@@ -102,7 +129,7 @@ func run() error {
 		TokenParser:    jwtManager,
 	})
 
-	application := app.New(cfg, log, router)
+	application := app.New(cfg, log, router, runners...)
 	if err := application.Run(ctx); err != nil {
 		log.Error("application stopped with error", slog.Any("error", err))
 		return err
