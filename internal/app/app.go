@@ -126,9 +126,9 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 
 		if err := a.server.Shutdown(shutdownCtx); err != nil {
 			_ = a.server.Close()
-			<-errCh
+			serveErr := <-errCh
 			runnersWG.Wait()
-			return fmt.Errorf("shutdown http server: %w", err)
+			return errors.Join(fmt.Errorf("shutdown http server: %w", err), serveErr)
 		}
 
 		if err := <-errCh; err != nil {

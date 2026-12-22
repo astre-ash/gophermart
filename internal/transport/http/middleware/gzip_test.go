@@ -59,7 +59,10 @@ func TestGzip_ResponseCompression(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 		assert.Equal(t, "gzip", res.Header.Get("Content-Encoding"))
@@ -79,7 +82,10 @@ func TestGzip_ResponseCompression(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 		assert.Empty(t, res.Header.Get("Content-Encoding"))
@@ -99,7 +105,10 @@ func TestGzip_ResponseCompression(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 		assert.Empty(t, res.Header.Get("Content-Encoding"))
@@ -132,7 +141,9 @@ func TestGzip_EmptyAndNoContentResponses(t *testing.T) {
 			handler.ServeHTTP(rec, req)
 
 			res := rec.Result()
-			defer res.Body.Close()
+			defer func() {
+				_ = res.Body.Close()
+			}()
 
 			assert.Equal(t, tc.statusCode, res.StatusCode)
 			assert.Empty(t, res.Header.Get("Content-Encoding"))
@@ -165,7 +176,9 @@ func TestGzip_RequestDecompression(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 		body, err := io.ReadAll(res.Body)
@@ -183,7 +196,9 @@ func TestGzip_RequestDecompression(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, http.StatusBadRequest, res.StatusCode)
 	})

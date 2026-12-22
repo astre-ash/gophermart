@@ -162,7 +162,9 @@ func TestOrdersHandler_List(t *testing.T) {
 		h.List(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, stdhttp.StatusOK, res.StatusCode)
 		assert.Equal(t, "application/json", res.Header.Get("Content-Type"))
@@ -202,7 +204,9 @@ func TestOrdersHandler_List(t *testing.T) {
 		h.List(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, stdhttp.StatusNoContent, res.StatusCode)
 		body, err := io.ReadAll(res.Body)

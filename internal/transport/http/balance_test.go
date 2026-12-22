@@ -61,7 +61,9 @@ func TestBalanceHandler_GetBalance(t *testing.T) {
 		h.GetBalance(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, stdhttp.StatusOK, res.StatusCode)
 		assert.Equal(t, "application/json", res.Header.Get("Content-Type"))
@@ -239,7 +241,9 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 		h.ListWithdrawals(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, stdhttp.StatusOK, res.StatusCode)
 		assert.Equal(t, "application/json", res.Header.Get("Content-Type"))
@@ -271,7 +275,9 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 		h.ListWithdrawals(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, stdhttp.StatusNoContent, res.StatusCode)
 		body, err := io.ReadAll(res.Body)

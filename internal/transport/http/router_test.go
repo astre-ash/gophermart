@@ -72,7 +72,9 @@ func TestNewRouter(t *testing.T) {
 		router.ServeHTTP(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, stdhttp.StatusOK, res.StatusCode)
 		assert.Equal(t, "application/json", res.Header.Get("Content-Type"))
@@ -92,7 +94,9 @@ func TestNewRouter(t *testing.T) {
 		router.ServeHTTP(rec, req)
 
 		res := rec.Result()
-		defer res.Body.Close()
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		assert.Equal(t, stdhttp.StatusOK, res.StatusCode)
 		assert.Equal(t, "gzip", res.Header.Get("Content-Encoding"))

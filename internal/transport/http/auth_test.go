@@ -108,7 +108,9 @@ func TestAuthHandler_Register(t *testing.T) {
 			h.Register(rec, req)
 
 			res := rec.Result()
-			defer res.Body.Close()
+			defer func() {
+				_ = res.Body.Close()
+			}()
 
 			assert.Equal(t, tc.wantStatus, res.StatusCode)
 			if tc.wantToken != "" {
@@ -194,7 +196,9 @@ func TestAuthHandler_Login(t *testing.T) {
 			h.Login(rec, req)
 
 			res := rec.Result()
-			defer res.Body.Close()
+			defer func() {
+				_ = res.Body.Close()
+			}()
 
 			assert.Equal(t, tc.wantStatus, res.StatusCode)
 			if tc.wantToken != "" {

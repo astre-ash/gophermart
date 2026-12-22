@@ -54,7 +54,10 @@ func TestApp_Serve_GracefulShutdown(t *testing.T) {
 			respCh <- respResult{err: reqErr}
 			return
 		}
-		defer resp.Body.Close()
+
+		defer func() {
+			_ = resp.Body.Close()
+		}()
 
 		data, readErr := io.ReadAll(resp.Body)
 		respCh <- respResult{status: resp.StatusCode, body: string(data), err: readErr}
