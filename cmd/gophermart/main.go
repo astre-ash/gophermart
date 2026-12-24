@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -131,8 +130,7 @@ func run() error {
 
 	application := app.New(cfg, log, router, runners...)
 	if err := application.Run(ctx); err != nil {
-		log.Error("application stopped with error", slog.Any("error", err))
-		return err
+		return fmt.Errorf("run application: %w", err)
 	}
 
 	return nil
