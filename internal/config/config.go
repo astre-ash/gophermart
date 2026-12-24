@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +17,6 @@ import (
 const (
 	defaultRunAddress          = ":8080"
 	defaultLogLevel            = "info"
-	defaultJWTSecret           = "gophermart-dev-secret-change-in-prod"
 	defaultTokenTTL            = 24 * time.Hour
 	defaultAccrualPollInterval = 1 * time.Second
 	defaultAccrualWorkers      = 5
@@ -28,6 +28,9 @@ var (
 
 	// ErrEmptyDatabaseURI is returned when the PostgreSQL connection URI is not provided.
 	ErrEmptyDatabaseURI = errors.New("database URI cannot be empty")
+
+	// ErrEmptyJWTSecret is returned when the JWT signing secret is not provided.
+	ErrEmptyJWTSecret = errors.New("JWT secret cannot be empty")
 
 	// ErrInvalidAccrualURL is returned when the accrual system address is not a valid HTTP or HTTPS URL.
 	ErrInvalidAccrualURL = errors.New("invalid accrual system address")
@@ -70,12 +73,12 @@ type Config struct {
 type LookupEnvFunc func(key string) (string, bool)
 
 // Load parses configuration from CLI arguments and environment variables.
-// Non-empty environment variables override values provided via CLI flags.
+// Precedence order from highest to lowest is: CLI flags, non-empty environment
+// variables, and built-in defaults.
 func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 	cfg := Config{
 		RunAddress:          defaultRunAddress,
 		LogLevel:            defaultLogLevel,
-		JWTSecret:           defaultJWTSecret,
 		TokenTTL:            defaultTokenTTL,
 		AccrualPollInterval: defaultAccrualPollInterval,
 		AccrualWorkers:      defaultAccrualWorkers,
@@ -88,20 +91,35 @@ func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 	fs.StringVar(&cfg.AccrualSystemAddress, "r", "", "accrual system base URL")
 
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(os.Stderr)
+			fs.Usage()
+		}
 		return Config{}, fmt.Errorf("parse flags: %w", err)
 	}
 
+	setFlags := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		setFlags[f.Name] = true
+	})
+
 	if lookupEnv != nil {
-		if val, ok := lookupEnv("RUN_ADDRESS"); ok && strings.TrimSpace(val) != "" {
-			cfg.RunAddress = val
+		if !setFlags["a"] {
+			if val, ok := lookupEnv("RUN_ADDRESS"); ok && strings.TrimSpace(val) != "" {
+				cfg.RunAddress = val
+			}
 		}
 
-		if val, ok := lookupEnv("DATABASE_URI"); ok && strings.TrimSpace(val) != "" {
-			cfg.DatabaseURI = val
+		if !setFlags["d"] {
+			if val, ok := lookupEnv("DATABASE_URI"); ok && strings.TrimSpace(val) != "" {
+				cfg.DatabaseURI = val
+			}
 		}
 
-		if val, ok := lookupEnv("ACCRUAL_SYSTEM_ADDRESS"); ok && strings.TrimSpace(val) != "" {
-			cfg.AccrualSystemAddress = val
+		if !setFlags["r"] {
+			if val, ok := lookupEnv("ACCRUAL_SYSTEM_ADDRESS"); ok && strings.TrimSpace(val) != "" {
+				cfg.AccrualSystemAddress = val
+			}
 		}
 
 		if val, ok := lookupEnv("LOG_LEVEL"); ok && strings.TrimSpace(val) != "" {
@@ -156,6 +174,10 @@ func (c Config) Validate() error {
 
 	if c.DatabaseURI == "" {
 		return ErrEmptyDatabaseURI
+	}
+
+	if strings.TrimSpace(c.JWTSecret) == "" {
+		return ErrEmptyJWTSecret
 	}
 
 	if c.AccrualSystemAddress != "" {

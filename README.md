@@ -10,7 +10,7 @@ An HTTP service for user registration, accepting order numbers, interacting with
 
 ## Configuration
 
-The service is configured via command-line flags or environment variables (environment variables take precedence):
+The service is configured via command-line flags or environment variables (priority: CLI flags > environment variables > defaults):
 
 | Flag | Environment Variable | Description | Default |
 | :--- | :--- | :--- | :--- |
@@ -18,7 +18,7 @@ The service is configured via command-line flags or environment variables (envir
 | `-d` | `DATABASE_URI` | PostgreSQL connection string (required) | — |
 | `-r` | `ACCRUAL_SYSTEM_ADDRESS` | Base URL of the external accrual service | — |
 | — | `LOG_LEVEL` | Logging level (`debug`, `info`, `warn`, `error`) | `info` |
-| — | `JWT_SECRET` | Secret key for signing JWT tokens | — |
+| — | `JWT_SECRET` | Secret key for signing JWT tokens (required) | — |
 | — | `TOKEN_TTL` | Authentication token lifetime | `24h` |
 | — | `ACCRUAL_POLL_INTERVAL` | Polling interval for the order queue in `accrual` | `1s` |
 | — | `ACCRUAL_WORKERS` | Number of concurrent polling workers | `5` |
