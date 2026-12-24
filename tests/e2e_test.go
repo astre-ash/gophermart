@@ -109,7 +109,7 @@ func TestGophermartE2E_Integration(t *testing.T) {
 	balanceSvc, err := service.NewBalanceService(balanceRepo)
 	require.NoError(t, err)
 
-	accrualClient, err := accrual.NewClient(accrualSrv.URL, 2*time.Second)
+	accrualClient, err := accrual.NewClient(accrualSrv.URL, 2*time.Second, log)
 	require.NoError(t, err)
 
 	accrualWorker, err := worker.NewAccrualWorker(orderRepo, accrualClient, log, worker.Config{

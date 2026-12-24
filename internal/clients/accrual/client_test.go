@@ -1,7 +1,10 @@
 package accrual_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,23 +20,25 @@ import (
 func TestNewClient_Validation(t *testing.T) {
 	t.Parallel()
 
-	client, err := accrual.NewClient("   ", 0)
+	client, err := accrual.NewClient("   ", 0, nil)
 	require.ErrorIs(t, err, accrual.ErrEmptyBaseURL)
 	assert.Nil(t, client)
 }
 
 func TestClient_GetOrderAccrual(t *testing.T) {
 	t.Parallel()
+	pastDate := time.Now().UTC().Add(-10 * time.Second).Format(http.TimeFormat)
 
 	tests := []struct {
-		name           string
-		handler        http.HandlerFunc
-		wantStatus     domain.OrderStatus
-		wantAccrual    string
-		wantNilAccrual bool
-		wantErr        bool
-		wantErrIs      error
-		wantRetryAfter time.Duration
+		name               string
+		handler            http.HandlerFunc
+		wantStatus         domain.OrderStatus
+		wantAccrual        string
+		wantNilAccrual     bool
+		wantErr            bool
+		wantErrIs          error
+		wantRetryAfter     time.Duration
+		wantWarnRetryAfter string
 	}{
 		{
 			name: "200 OK PROCESSED with accrual",
@@ -100,6 +105,47 @@ func TestClient_GetOrderAccrual(t *testing.T) {
 			wantErrIs:      accrual.ErrRateLimited,
 			wantRetryAfter: 60 * time.Second,
 		},
+
+		{
+			name: "429 Too Many Requests logs warning on invalid Retry-After",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "invalid-delay")
+				w.WriteHeader(http.StatusTooManyRequests)
+			},
+			wantErrIs:          accrual.ErrRateLimited,
+			wantRetryAfter:     60 * time.Second,
+			wantWarnRetryAfter: "invalid-delay",
+		},
+		{
+			name: "429 Too Many Requests logs warning on non-positive Retry-After",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusTooManyRequests)
+			},
+			wantErrIs:          accrual.ErrRateLimited,
+			wantRetryAfter:     60 * time.Second,
+			wantWarnRetryAfter: "0",
+		},
+		{
+			name: "429 Too Many Requests logs warning on overflowing Retry-After seconds",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "9999999999999")
+				w.WriteHeader(http.StatusTooManyRequests)
+			},
+			wantErrIs:          accrual.ErrRateLimited,
+			wantRetryAfter:     60 * time.Second,
+			wantWarnRetryAfter: "9999999999999",
+		},
+		{
+			name: "429 Too Many Requests logs warning on past HTTP-date Retry-After",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", pastDate)
+				w.WriteHeader(http.StatusTooManyRequests)
+			},
+			wantErrIs:          accrual.ErrRateLimited,
+			wantRetryAfter:     60 * time.Second,
+			wantWarnRetryAfter: pastDate,
+		},
 		{
 			name: "500 Internal Server Error returns error",
 			handler: func(w http.ResponseWriter, r *http.Request) {
@@ -124,10 +170,30 @@ func TestClient_GetOrderAccrual(t *testing.T) {
 			srv := httptest.NewServer(tc.handler)
 			defer srv.Close()
 
-			client, err := accrual.NewClient(srv.URL, 2*time.Second)
+			var logBuf bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+			client, err := accrual.NewClient(srv.URL, 2*time.Second, log)
 			require.NoError(t, err)
 
 			got, err := client.GetOrderAccrual(context.Background(), "12345678903")
+
+			if tc.wantWarnRetryAfter != "" {
+				var entry struct {
+					Level      string `json:"level"`
+					Order      string `json:"order"`
+					RetryAfter string `json:"retry_after"`
+					Error      string `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal(logBuf.Bytes(), &entry))
+				assert.Equal(t, "WARN", entry.Level)
+				assert.Equal(t, "12345678903", entry.Order)
+				assert.Equal(t, tc.wantWarnRetryAfter, entry.RetryAfter)
+				assert.NotEmpty(t, entry.Error)
+			} else {
+				assert.Empty(t, logBuf.String())
+			}
+
 			if tc.wantErr || tc.wantErrIs != nil {
 				require.Error(t, err)
 				if tc.wantErrIs != nil {

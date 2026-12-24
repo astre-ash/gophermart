@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,6 +25,7 @@ const (
 	defaultRequestTimeout = 5 * time.Second
 	defaultRetryAfter     = 60 * time.Second
 	maxErrorBodyBytes     = 4096
+	maxRetryAfterSeconds  = math.MaxInt64 / int64(time.Second)
 )
 
 var (
@@ -34,6 +37,11 @@ var (
 
 	// ErrRateLimited indicates that the accrual system returned HTTP 429 Too Many Requests.
 	ErrRateLimited = errors.New("accrual system rate limit exceeded")
+
+	errRetryAfterNonPositive   = errors.New("retry-after seconds must be positive")
+	errRetryAfterOverflow      = errors.New("retry-after seconds overflow duration")
+	errRetryAfterNotInFuture   = errors.New("retry-after timestamp is not in the future")
+	errRetryAfterInvalidFormat = errors.New("invalid retry-after format")
 )
 
 // RateLimitError carries the delay specified by the accrual system in its Retry-After header.
@@ -68,12 +76,14 @@ type apiResponse struct {
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	log        *slog.Logger
 	now        func() time.Time
 }
 
 // NewClient creates a new accrual HTTP client targeting baseURL.
 // If timeout is non-positive, a 5-second timeout is applied.
-func NewClient(baseURL string, timeout time.Duration) (*Client, error) {
+// If log is nil, log output is discarded.
+func NewClient(baseURL string, timeout time.Duration, log *slog.Logger) (*Client, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {
 		return nil, ErrEmptyBaseURL
@@ -83,11 +93,16 @@ func NewClient(baseURL string, timeout time.Duration) (*Client, error) {
 		timeout = defaultRequestTimeout
 	}
 
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+
 	return &Client{
 		baseURL: trimmed,
 		httpClient: &http.Client{
 			Timeout: timeout,
 		},
+		log: log,
 		now: time.Now,
 	}, nil
 }
@@ -133,7 +148,16 @@ func (c *Client) GetOrderAccrual(ctx context.Context, orderNumber string) (Order
 		return OrderAccrual{}, ErrOrderNotRegistered
 
 	case http.StatusTooManyRequests:
-		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), c.now())
+		rawRetryAfter := resp.Header.Get("Retry-After")
+		retryAfter, parseErr := parseRetryAfter(rawRetryAfter, c.now())
+		if parseErr != nil {
+			c.log.WarnContext(ctx, "failed to parse Retry-After header; using default",
+				slog.String("order", orderNumber),
+				slog.String("retry_after", rawRetryAfter),
+				slog.Duration("default_retry_after", retryAfter),
+				slog.Any("error", parseErr),
+			)
+		}
 		return OrderAccrual{}, &RateLimitError{RetryAfter: retryAfter}
 
 	default:
@@ -157,26 +181,31 @@ func mapStatus(external string) (domain.OrderStatus, error) {
 	}
 }
 
-func parseRetryAfter(header string, now time.Time) time.Duration {
+func parseRetryAfter(header string, now time.Time) (time.Duration, error) {
 	val := strings.TrimSpace(header)
 	if val == "" {
-		return defaultRetryAfter
+		return defaultRetryAfter, nil
 	}
 
-	if seconds, err := strconv.Atoi(val); err == nil {
+	if seconds, err := strconv.ParseInt(val, 10, 64); err == nil {
 		if seconds <= 0 {
-			return defaultRetryAfter
+			return defaultRetryAfter, errRetryAfterNonPositive
 		}
-		return time.Duration(seconds) * time.Second
+		if seconds > maxRetryAfterSeconds {
+			return defaultRetryAfter, errRetryAfterOverflow
+		}
+		return time.Duration(seconds) * time.Second, nil
+	} else if errors.Is(err, strconv.ErrRange) {
+		return defaultRetryAfter, errRetryAfterOverflow
 	}
 
 	if retryAt, err := http.ParseTime(val); err == nil {
 		delay := retryAt.Sub(now)
 		if delay <= 0 {
-			return defaultRetryAfter
+			return defaultRetryAfter, errRetryAfterNotInFuture
 		}
-		return delay
+		return delay, nil
 	}
 
-	return defaultRetryAfter
+	return defaultRetryAfter, errRetryAfterInvalidFormat
 }

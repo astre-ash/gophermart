@@ -100,7 +100,7 @@ func run() error {
 
 	var runners []app.BackgroundRunner
 	if cfg.AccrualSystemAddress != "" {
-		accrualClient, err := accrual.NewClient(cfg.AccrualSystemAddress, defaultAccrualHTTPTimeout)
+		accrualClient, err := accrual.NewClient(cfg.AccrualSystemAddress, defaultAccrualHTTPTimeout, log)
 		if err != nil {
 			return fmt.Errorf("init accrual client: %w", err)
 		}
