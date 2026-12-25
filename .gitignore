@@ -19,5 +19,17 @@ cmd/gophermart/gophermart
 vendor/
 
 # IDEs directories
-.idea
-.vscode
+.idea/
+.vscode/
+
+# Git hooks (local overrides)
+lefthook-local.yml
+
+# Build artifacts
+/bin/
+
+# Environment variables
+.env
+
+# Node.js / npm dependencies
+node_modules/
