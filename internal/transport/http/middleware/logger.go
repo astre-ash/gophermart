@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -36,15 +37,13 @@ func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
 
 // RequestLogger logs completed HTTP requests with method, path, status code,
 // response byte size, and duration using the provided slog.Logger.
-func RequestLogger(log *slog.Logger) func(http.Handler) http.Handler {
+func RequestLogger(log *slog.Logger) (func(http.Handler) http.Handler, error) {
+	if log == nil {
+		return nil, fmt.Errorf("%w: logger", ErrNilDependency)
+	}
 	return func(next http.Handler) http.Handler {
 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if log == nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-
 			start := time.Now()
 			sw := &statusResponseWriter{ResponseWriter: w}
 
@@ -63,5 +62,5 @@ func RequestLogger(log *slog.Logger) func(http.Handler) http.Handler {
 				slog.Duration("duration", time.Since(start)),
 			)
 		})
-	}
+	}, nil
 }

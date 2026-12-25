@@ -18,13 +18,17 @@ import (
 func TestRequestLogger(t *testing.T) {
 	t.Parallel()
 
-	t.Run("logs method, path, status, and bytes", func(t *testing.T) {
+	t.Run("logs method, path, status, bytes, and duration", func(t *testing.T) {
 		t.Parallel()
 
 		var buf bytes.Buffer
 		log := slog.New(slog.NewJSONHandler(&buf, nil))
 
-		handler := middleware.RequestLogger(log)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mw, err := middleware.RequestLogger(log)
+		require.NoError(t, err)
+		require.NotNil(t, mw)
+
+		handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte("created"))
 		}))
@@ -42,6 +46,7 @@ func TestRequestLogger(t *testing.T) {
 		assert.Equal(t, "/api/user/orders", entry["path"])
 		assert.Equal(t, float64(http.StatusCreated), entry["status"])
 		assert.Equal(t, float64(len("created")), entry["bytes"])
+		assert.Contains(t, entry, "duration")
 	})
 
 	t.Run("defaults status to 200 when handler writes nothing", func(t *testing.T) {
@@ -50,7 +55,10 @@ func TestRequestLogger(t *testing.T) {
 		var buf bytes.Buffer
 		log := slog.New(slog.NewJSONHandler(&buf, nil))
 
-		handler := middleware.RequestLogger(log)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		mw, err := middleware.RequestLogger(log)
+		require.NoError(t, err)
+
+		handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
 		rec := httptest.NewRecorder()
@@ -59,20 +67,89 @@ func TestRequestLogger(t *testing.T) {
 		var entry map[string]any
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
 		assert.Equal(t, float64(http.StatusOK), entry["status"])
+		assert.Equal(t, float64(0), entry["bytes"])
 	})
 
-	t.Run("nil logger passes through without panic", func(t *testing.T) {
+	t.Run("sets status 200 on implicit Write and ignores subsequent WriteHeader", func(t *testing.T) {
 		t.Parallel()
 
-		handler := middleware.RequestLogger(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusNoContent)
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, nil))
+
+		mw, err := middleware.RequestLogger(log)
+		require.NoError(t, err)
+
+		handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("ok"))
+			w.WriteHeader(http.StatusInternalServerError)
 		}))
 
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
-		assert.Equal(t, http.StatusNoContent, rec.Code)
+		assert.Equal(t, http.StatusOK, rec.Code)
+
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+		assert.Equal(t, float64(http.StatusOK), entry["status"])
+		assert.Equal(t, float64(len("ok")), entry["bytes"])
+	})
+
+	t.Run("ignores duplicate WriteHeader calls and logs first status", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, nil))
+
+		mw, err := middleware.RequestLogger(log)
+		require.NoError(t, err)
+
+		handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+
+		req := httptest.NewRequest(http.MethodPost, "/api/user/orders", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusCreated, rec.Code)
+
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+		assert.Equal(t, float64(http.StatusCreated), entry["status"])
+	})
+
+	t.Run("exposes underlying ResponseWriter via Unwrap for ResponseController", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, nil))
+
+		mw, err := middleware.RequestLogger(log)
+		require.NoError(t, err)
+
+		var flushErr error
+		handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			flushErr = http.NewResponseController(w).Flush()
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		require.NoError(t, flushErr)
+		assert.True(t, rec.Flushed)
+	})
+
+	t.Run("returns ErrNilDependency when logger is nil", func(t *testing.T) {
+		t.Parallel()
+
+		mw, err := middleware.RequestLogger(nil)
+		require.ErrorIs(t, err, middleware.ErrNilDependency)
+		assert.ErrorContains(t, err, "logger")
+		assert.Nil(t, mw)
 	})
 }
 

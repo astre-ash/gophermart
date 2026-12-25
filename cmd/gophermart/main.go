@@ -120,13 +120,17 @@ func run() error {
 		log.Warn("accrual system address is not configured; background worker disabled")
 	}
 
-	router := httpapi.NewRouter(httpapi.RouterDeps{
+	router, err := httpapi.NewRouter(httpapi.RouterDeps{
 		Logger:         log,
 		AuthService:    authService,
 		OrderService:   orderService,
 		BalanceService: balanceService,
 		TokenParser:    jwtManager,
 	})
+
+	if err != nil {
+		return fmt.Errorf("init router: %w", err)
+	}
 
 	application := app.New(cfg, log, router, runners...)
 	if err := application.Run(ctx); err != nil {

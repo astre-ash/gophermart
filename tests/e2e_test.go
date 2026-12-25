@@ -119,13 +119,14 @@ func TestGophermartE2E_Integration(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	router := httpapi.NewRouter(httpapi.RouterDeps{
+	router, err := httpapi.NewRouter(httpapi.RouterDeps{
 		Logger:         log,
 		AuthService:    authSvc,
 		OrderService:   orderSvc,
 		BalanceService: balanceSvc,
 		TokenParser:    jwtManager,
 	})
+	require.NoError(t, err)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

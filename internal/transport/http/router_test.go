@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"log/slog"
 	stdhttp "net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,10 +27,85 @@ func (s *stubRouterTokenParser) Parse(token string) (int64, error) {
 	return 0, domain.ErrUnauthenticated
 }
 
+func newTestLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func validTestRouterDeps() httpapi.RouterDeps {
+	return httpapi.RouterDeps{
+		Logger:         newTestLogger(),
+		TokenParser:    &stubRouterTokenParser{},
+		AuthService:    &stubAuthService{},
+		OrderService:   &stubOrderService{},
+		BalanceService: &stubBalanceService{},
+	}
+}
+
+func TestNewRouter_NilDependencies(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		mutate      func(*httpapi.RouterDeps)
+		wantErrPart string
+	}{
+		{
+			name: "nil logger",
+			mutate: func(d *httpapi.RouterDeps) {
+				d.Logger = nil
+			},
+			wantErrPart: "logger",
+		},
+		{
+			name: "nil token parser",
+			mutate: func(d *httpapi.RouterDeps) {
+				d.TokenParser = nil
+			},
+			wantErrPart: "token parser",
+		},
+		{
+			name: "nil auth service",
+			mutate: func(d *httpapi.RouterDeps) {
+				d.AuthService = nil
+			},
+			wantErrPart: "auth service",
+		},
+		{
+			name: "nil order service",
+			mutate: func(d *httpapi.RouterDeps) {
+				d.OrderService = nil
+			},
+			wantErrPart: "order service",
+		},
+		{
+			name: "nil balance service",
+			mutate: func(d *httpapi.RouterDeps) {
+				d.BalanceService = nil
+			},
+			wantErrPart: "balance service",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			deps := validTestRouterDeps()
+			tc.mutate(&deps)
+
+			router, err := httpapi.NewRouter(deps)
+			require.ErrorIs(t, err, httpapi.ErrNilDependency)
+			assert.ErrorContains(t, err, tc.wantErrPart)
+			assert.Nil(t, router)
+		})
+	}
+}
+
 func TestNewRouter(t *testing.T) {
 	t.Parallel()
 
-	router := httpapi.NewRouter(httpapi.RouterDeps{
+	router, err := httpapi.NewRouter(httpapi.RouterDeps{
+		Logger:      newTestLogger(),
 		TokenParser: &stubRouterTokenParser{},
 		AuthService: &stubAuthService{
 			registerFn: func(ctx context.Context, login, password string) (string, error) {
@@ -62,6 +138,8 @@ func TestNewRouter(t *testing.T) {
 			},
 		},
 	})
+	require.NoError(t, err)
+	require.NotNil(t, router)
 
 	t.Run("GET /health returns 200 JSON", func(t *testing.T) {
 		t.Parallel()

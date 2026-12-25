@@ -38,13 +38,34 @@ func (s *stubBalanceService) ListWithdrawals(ctx context.Context, userID int64) 
 	return s.listWithdrawalsFn(ctx, userID)
 }
 
+func TestNewBalanceHandler(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns ErrNilDependency when logger is nil", func(t *testing.T) {
+		t.Parallel()
+
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{}, nil)
+		require.ErrorIs(t, err, httpapi.ErrNilDependency)
+		assert.ErrorContains(t, err, "logger")
+		assert.Nil(t, h)
+	})
+
+	t.Run("succeeds with non-nil logger", func(t *testing.T) {
+		t.Parallel()
+
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{}, newTestLogger())
+		require.NoError(t, err)
+		assert.NotNil(t, h)
+	})
+}
+
 func TestBalanceHandler_GetBalance(t *testing.T) {
 	t.Parallel()
 
 	t.Run("returns 200 with numeric current and withdrawn", func(t *testing.T) {
 		t.Parallel()
 
-		h := httpapi.NewBalanceHandler(&stubBalanceService{
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{
 			getBalanceFn: func(ctx context.Context, userID int64) (domain.Balance, error) {
 				assert.Equal(t, int64(9), userID)
 				return domain.Balance{
@@ -52,7 +73,8 @@ func TestBalanceHandler_GetBalance(t *testing.T) {
 					Withdrawn: decimal.RequireFromString("42"),
 				}, nil
 			},
-		}, nil)
+		}, newTestLogger())
+		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil)
 		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
@@ -76,8 +98,28 @@ func TestBalanceHandler_GetBalance(t *testing.T) {
 	t.Run("returns 401 when unauthenticated", func(t *testing.T) {
 		t.Parallel()
 
-		h := httpapi.NewBalanceHandler(&stubBalanceService{}, nil)
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{}, newTestLogger())
+		require.NoError(t, err)
+
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil)
+		rec := httptest.NewRecorder()
+
+		h.GetBalance(rec, req)
+		assert.Equal(t, stdhttp.StatusUnauthorized, rec.Code)
+	})
+
+	t.Run("returns 401 when service returns ErrUnauthenticated", func(t *testing.T) {
+		t.Parallel()
+
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{
+			getBalanceFn: func(ctx context.Context, userID int64) (domain.Balance, error) {
+				return domain.Balance{}, domain.ErrUnauthenticated
+			},
+		}, newTestLogger())
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil)
+		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.GetBalance(rec, req)
@@ -87,11 +129,12 @@ func TestBalanceHandler_GetBalance(t *testing.T) {
 	t.Run("returns 500 on service error", func(t *testing.T) {
 		t.Parallel()
 
-		h := httpapi.NewBalanceHandler(&stubBalanceService{
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{
 			getBalanceFn: func(ctx context.Context, userID int64) (domain.Balance, error) {
 				return domain.Balance{}, errors.New("db error")
 			},
-		}, nil)
+		}, newTestLogger())
+		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil)
 		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
@@ -148,6 +191,13 @@ func TestBalanceHandler_Withdraw(t *testing.T) {
 			wantStatus: stdhttp.StatusBadRequest,
 		},
 		{
+			name:       "body exceeding max size returns 400",
+			userID:     9,
+			body:       `{"order":"` + strings.Repeat("1", 1<<20) + `","sum":10}`,
+			service:    &stubBalanceService{},
+			wantStatus: stdhttp.StatusBadRequest,
+		},
+		{
 			name:   "insufficient funds returns 402",
 			userID: 9,
 			body:   `{"order":"2377225624","sum":751}`,
@@ -181,6 +231,17 @@ func TestBalanceHandler_Withdraw(t *testing.T) {
 			wantStatus: stdhttp.StatusBadRequest,
 		},
 		{
+			name:   "unauthenticated error from service returns 401",
+			userID: 9,
+			body:   `{"order":"2377225624","sum":10}`,
+			service: &stubBalanceService{
+				withdrawFn: func(ctx context.Context, userID int64, orderNumber string, amount decimal.Decimal) error {
+					return domain.ErrUnauthenticated
+				},
+			},
+			wantStatus: stdhttp.StatusUnauthorized,
+		},
+		{
 			name:   "unexpected error returns 500",
 			userID: 9,
 			body:   `{"order":"2377225624","sum":10}`,
@@ -197,7 +258,9 @@ func TestBalanceHandler_Withdraw(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			h := httpapi.NewBalanceHandler(tc.service, nil)
+			h, err := httpapi.NewBalanceHandler(tc.service, newTestLogger())
+			require.NoError(t, err)
+
 			req := httptest.NewRequest(stdhttp.MethodPost, "/api/user/balance/withdraw", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			if tc.userID > 0 {
@@ -219,7 +282,7 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 		t.Parallel()
 
 		ts := time.Date(2026, 12, 9, 16, 9, 57, 0, time.FixedZone("MSK", 3*3600))
-		h := httpapi.NewBalanceHandler(&stubBalanceService{
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{
 			listWithdrawalsFn: func(ctx context.Context, userID int64) ([]domain.Withdrawal, error) {
 				assert.Equal(t, int64(9), userID)
 				return []domain.Withdrawal{
@@ -232,7 +295,8 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 					},
 				}, nil
 			},
-		}, nil)
+		}, newTestLogger())
+		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
 		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
@@ -262,11 +326,12 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 	t.Run("returns 204 when no withdrawals exist", func(t *testing.T) {
 		t.Parallel()
 
-		h := httpapi.NewBalanceHandler(&stubBalanceService{
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{
 			listWithdrawalsFn: func(ctx context.Context, userID int64) ([]domain.Withdrawal, error) {
 				return nil, nil
 			},
-		}, nil)
+		}, newTestLogger())
+		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
 		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
@@ -288,8 +353,28 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 	t.Run("returns 401 when unauthenticated", func(t *testing.T) {
 		t.Parallel()
 
-		h := httpapi.NewBalanceHandler(&stubBalanceService{}, nil)
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{}, newTestLogger())
+		require.NoError(t, err)
+
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
+		rec := httptest.NewRecorder()
+
+		h.ListWithdrawals(rec, req)
+		assert.Equal(t, stdhttp.StatusUnauthorized, rec.Code)
+	})
+
+	t.Run("returns 401 when service returns ErrUnauthenticated", func(t *testing.T) {
+		t.Parallel()
+
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{
+			listWithdrawalsFn: func(ctx context.Context, userID int64) ([]domain.Withdrawal, error) {
+				return nil, domain.ErrUnauthenticated
+			},
+		}, newTestLogger())
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
+		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.ListWithdrawals(rec, req)
@@ -299,11 +384,12 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 	t.Run("returns 500 on service error", func(t *testing.T) {
 		t.Parallel()
 
-		h := httpapi.NewBalanceHandler(&stubBalanceService{
+		h, err := httpapi.NewBalanceHandler(&stubBalanceService{
 			listWithdrawalsFn: func(ctx context.Context, userID int64) ([]domain.Withdrawal, error) {
 				return nil, errors.New("query failed")
 			},
-		}, nil)
+		}, newTestLogger())
+		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
 		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))

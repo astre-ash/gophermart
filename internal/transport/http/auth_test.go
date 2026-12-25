@@ -29,6 +29,27 @@ func (s *stubAuthService) Login(ctx context.Context, login, password string) (st
 	return s.loginFn(ctx, login, password)
 }
 
+func TestNewAuthHandler(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns ErrNilDependency when logger is nil", func(t *testing.T) {
+		t.Parallel()
+
+		h, err := httpapi.NewAuthHandler(&stubAuthService{}, nil)
+		require.ErrorIs(t, err, httpapi.ErrNilDependency)
+		assert.ErrorContains(t, err, "logger")
+		assert.Nil(t, h)
+	})
+
+	t.Run("succeeds with non-nil logger", func(t *testing.T) {
+		t.Parallel()
+
+		h, err := httpapi.NewAuthHandler(&stubAuthService{}, newTestLogger())
+		require.NoError(t, err)
+		assert.NotNil(t, h)
+	})
+}
+
 func TestAuthHandler_Register(t *testing.T) {
 	t.Parallel()
 
@@ -61,6 +82,12 @@ func TestAuthHandler_Register(t *testing.T) {
 		{
 			name:       "trailing JSON data returns 400",
 			body:       `{"login":"alice","password":"secret"}{}`,
+			service:    &stubAuthService{},
+			wantStatus: stdhttp.StatusBadRequest,
+		},
+		{
+			name:       "body exceeding max size returns 400",
+			body:       `{"login":"` + strings.Repeat("a", 1<<20) + `","password":"secret"}`,
 			service:    &stubAuthService{},
 			wantStatus: stdhttp.StatusBadRequest,
 		},
@@ -100,7 +127,9 @@ func TestAuthHandler_Register(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			h := httpapi.NewAuthHandler(tc.service, nil)
+			h, err := httpapi.NewAuthHandler(tc.service, newTestLogger())
+			require.NoError(t, err)
+
 			req := httptest.NewRequest(stdhttp.MethodPost, "/api/user/register", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
@@ -119,7 +148,9 @@ func TestAuthHandler_Register(t *testing.T) {
 				require.Len(t, cookies, 1)
 				assert.Equal(t, middleware.AuthCookieName, cookies[0].Name)
 				assert.Equal(t, tc.wantToken, cookies[0].Value)
+				assert.Equal(t, "/", cookies[0].Path)
 				assert.True(t, cookies[0].HttpOnly)
+				assert.Equal(t, stdhttp.SameSiteLaxMode, cookies[0].SameSite)
 			}
 		})
 	}
@@ -140,6 +171,8 @@ func TestAuthHandler_Login(t *testing.T) {
 			body: `{"login":"alice","password":"secret"}`,
 			service: &stubAuthService{
 				loginFn: func(ctx context.Context, login, password string) (string, error) {
+					assert.Equal(t, "alice", login)
+					assert.Equal(t, "secret", password)
 					return "jwt-login", nil
 				},
 			},
@@ -149,6 +182,18 @@ func TestAuthHandler_Login(t *testing.T) {
 		{
 			name:       "invalid JSON returns 400",
 			body:       `not-json`,
+			service:    &stubAuthService{},
+			wantStatus: stdhttp.StatusBadRequest,
+		},
+		{
+			name:       "trailing JSON data returns 400",
+			body:       `{"login":"alice","password":"secret"}{}`,
+			service:    &stubAuthService{},
+			wantStatus: stdhttp.StatusBadRequest,
+		},
+		{
+			name:       "body exceeding max size returns 400",
+			body:       `{"login":"` + strings.Repeat("a", 1<<20) + `","password":"secret"}`,
 			service:    &stubAuthService{},
 			wantStatus: stdhttp.StatusBadRequest,
 		},
@@ -188,7 +233,9 @@ func TestAuthHandler_Login(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			h := httpapi.NewAuthHandler(tc.service, nil)
+			h, err := httpapi.NewAuthHandler(tc.service, newTestLogger())
+			require.NoError(t, err)
+
 			req := httptest.NewRequest(stdhttp.MethodPost, "/api/user/login", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
@@ -203,6 +250,13 @@ func TestAuthHandler_Login(t *testing.T) {
 			assert.Equal(t, tc.wantStatus, res.StatusCode)
 			if tc.wantToken != "" {
 				assert.Equal(t, "Bearer "+tc.wantToken, res.Header.Get("Authorization"))
+				cookies := res.Cookies()
+				require.Len(t, cookies, 1)
+				assert.Equal(t, middleware.AuthCookieName, cookies[0].Name)
+				assert.Equal(t, tc.wantToken, cookies[0].Value)
+				assert.Equal(t, "/", cookies[0].Path)
+				assert.True(t, cookies[0].HttpOnly)
+				assert.Equal(t, stdhttp.SameSiteLaxMode, cookies[0].SameSite)
 			}
 		})
 	}

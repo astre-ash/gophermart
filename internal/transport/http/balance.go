@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	stdhttp "net/http"
@@ -31,14 +32,14 @@ type BalanceHandler struct {
 }
 
 // NewBalanceHandler constructs a BalanceHandler with the provided service and logger.
-func NewBalanceHandler(service BalanceService, log *slog.Logger) *BalanceHandler {
+func NewBalanceHandler(service BalanceService, log *slog.Logger) (*BalanceHandler, error) {
 	if log == nil {
-		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		return nil, fmt.Errorf("%w: logger", ErrNilDependency)
 	}
 	return &BalanceHandler{
 		service: service,
 		log:     log,
-	}
+	}, nil
 }
 
 type balanceResponse struct {

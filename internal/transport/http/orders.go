@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	stdhttp "net/http"
@@ -29,14 +30,15 @@ type OrdersHandler struct {
 }
 
 // NewOrdersHandler constructs an OrdersHandler with the provided service and logger.
-func NewOrdersHandler(service OrderService, log *slog.Logger) *OrdersHandler {
+func NewOrdersHandler(service OrderService, log *slog.Logger) (*OrdersHandler, error) {
 	if log == nil {
-		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		return nil, fmt.Errorf("%w: logger", ErrNilDependency)
 	}
+
 	return &OrdersHandler{
 		service: service,
 		log:     log,
-	}
+	}, nil
 }
 
 type orderResponse struct {

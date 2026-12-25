@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -12,6 +14,9 @@ const AuthCookieName = "auth_token"
 type contextKey int
 
 const userIDContextKey contextKey = iota
+
+// ErrNilDependency is returned when a required middleware dependency is nil.
+var ErrNilDependency = errors.New("middleware dependency cannot be nil")
 
 // TokenParser validates a raw authentication token and returns the authenticated user ID.
 type TokenParser interface {
@@ -31,14 +36,13 @@ func UserIDFromContext(ctx context.Context) (int64, bool) {
 
 // Auth enforces user authentication via the Authorization header or AuthCookieName cookie.
 // Unauthenticated requests receive HTTP 401 Unauthorized.
-func Auth(parser TokenParser) func(http.Handler) http.Handler {
+func Auth(parser TokenParser) (func(http.Handler) http.Handler, error) {
+	if parser == nil {
+		return nil, fmt.Errorf("%w: token parser", ErrNilDependency)
+	}
+
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if parser == nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-
 			token, ok := extractToken(r)
 			if !ok {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -54,7 +58,8 @@ func Auth(parser TokenParser) func(http.Handler) http.Handler {
 			ctx := ContextWithUserID(r.Context(), userID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
-	}
+
+	}, nil
 }
 
 func extractToken(r *http.Request) (string, bool) {

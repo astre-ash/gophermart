@@ -1,12 +1,14 @@
 package middleware_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/astre-ash/gophermart/internal/transport/http/middleware"
 )
@@ -17,6 +19,38 @@ type stubTokenParser struct {
 
 func (s *stubTokenParser) Parse(token string) (int64, error) {
 	return s.parseFn(token)
+}
+
+func TestUserIDContext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns false when user ID is absent", func(t *testing.T) {
+		t.Parallel()
+
+		uid, ok := middleware.UserIDFromContext(context.Background())
+		assert.False(t, ok)
+		assert.Zero(t, uid)
+	})
+
+	t.Run("returns false when stored user ID is non-positive", func(t *testing.T) {
+		t.Parallel()
+
+		for _, invalidID := range []int64{0, -1} {
+			ctx := middleware.ContextWithUserID(context.Background(), invalidID)
+			uid, ok := middleware.UserIDFromContext(ctx)
+			assert.False(t, ok)
+			assert.Equal(t, invalidID, uid)
+		}
+	})
+
+	t.Run("returns true when stored user ID is positive", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := middleware.ContextWithUserID(context.Background(), 42)
+		uid, ok := middleware.UserIDFromContext(ctx)
+		assert.True(t, ok)
+		assert.Equal(t, int64(42), uid)
+	})
 }
 
 func TestAuthMiddleware(t *testing.T) {
@@ -42,11 +76,36 @@ func TestAuthMiddleware(t *testing.T) {
 			},
 		}
 
+		mw, err := middleware.Auth(parser)
+		require.NoError(t, err)
+		require.NotNil(t, mw)
+
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		req.Header.Set("Authorization", "Bearer valid-jwt")
 		rec := httptest.NewRecorder()
 
-		middleware.Auth(parser)(okHandler).ServeHTTP(rec, req)
+		mw(okHandler).ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("accepts case-insensitive bearer prefix with extra spaces", func(t *testing.T) {
+		t.Parallel()
+
+		parser := &stubTokenParser{
+			parseFn: func(token string) (int64, error) {
+				assert.Equal(t, "valid-jwt", token)
+				return 42, nil
+			},
+		}
+
+		mw, err := middleware.Auth(parser)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.Header.Set("Authorization", "  bearer   valid-jwt  ")
+		rec := httptest.NewRecorder()
+
+		mw(okHandler).ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
@@ -60,11 +119,14 @@ func TestAuthMiddleware(t *testing.T) {
 			},
 		}
 
+		mw, err := middleware.Auth(parser)
+		require.NoError(t, err)
+
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		req.Header.Set("Authorization", "raw-jwt")
 		rec := httptest.NewRecorder()
 
-		middleware.Auth(parser)(okHandler).ServeHTTP(rec, req)
+		mw(okHandler).ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
@@ -78,11 +140,14 @@ func TestAuthMiddleware(t *testing.T) {
 			},
 		}
 
+		mw, err := middleware.Auth(parser)
+		require.NoError(t, err)
+
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		req.AddCookie(&http.Cookie{Name: middleware.AuthCookieName, Value: "cookie-jwt"})
 		rec := httptest.NewRecorder()
 
-		middleware.Auth(parser)(okHandler).ServeHTTP(rec, req)
+		mw(okHandler).ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
@@ -96,10 +161,34 @@ func TestAuthMiddleware(t *testing.T) {
 			},
 		}
 
+		mw, err := middleware.Auth(parser)
+		require.NoError(t, err)
+
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		rec := httptest.NewRecorder()
 
-		middleware.Auth(parser)(okHandler).ServeHTTP(rec, req)
+		mw(okHandler).ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
+
+	t.Run("returns 401 when auth cookie is blank", func(t *testing.T) {
+		t.Parallel()
+
+		parser := &stubTokenParser{
+			parseFn: func(token string) (int64, error) {
+				t.Fatal("parser should not be called when cookie token is blank")
+				return 0, nil
+			},
+		}
+
+		mw, err := middleware.Auth(parser)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.AddCookie(&http.Cookie{Name: middleware.AuthCookieName, Value: "   "})
+		rec := httptest.NewRecorder()
+
+		mw(okHandler).ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	})
 
@@ -112,21 +201,45 @@ func TestAuthMiddleware(t *testing.T) {
 			},
 		}
 
+		mw, err := middleware.Auth(parser)
+		require.NoError(t, err)
+
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		req.Header.Set("Authorization", "Bearer bad-token")
 		rec := httptest.NewRecorder()
 
-		middleware.Auth(parser)(okHandler).ServeHTTP(rec, req)
+		mw(okHandler).ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	})
 
-	t.Run("returns 500 when parser dependency is nil", func(t *testing.T) {
+	t.Run("returns 401 when parser returns non-positive user ID", func(t *testing.T) {
 		t.Parallel()
 
-		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-		rec := httptest.NewRecorder()
+		for _, invalidID := range []int64{0, -1} {
+			parser := &stubTokenParser{
+				parseFn: func(token string) (int64, error) {
+					return invalidID, nil
+				},
+			}
 
-		middleware.Auth(nil)(okHandler).ServeHTTP(rec, req)
-		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+			mw, err := middleware.Auth(parser)
+			require.NoError(t, err)
+
+			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			req.Header.Set("Authorization", "Bearer valid-jwt")
+			rec := httptest.NewRecorder()
+
+			mw(okHandler).ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		}
+	})
+
+	t.Run("returns ErrNilDependency when parser dependency is nil", func(t *testing.T) {
+		t.Parallel()
+
+		mw, err := middleware.Auth(nil)
+		require.ErrorIs(t, err, middleware.ErrNilDependency)
+		assert.ErrorContains(t, err, "token parser")
+		assert.Nil(t, mw)
 	})
 }

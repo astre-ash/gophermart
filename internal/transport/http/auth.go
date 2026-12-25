@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	stdhttp "net/http"
@@ -28,14 +29,15 @@ type AuthHandler struct {
 }
 
 // NewAuthHandler constructs an AuthHandler with the provided service and logger.
-func NewAuthHandler(service AuthService, log *slog.Logger) *AuthHandler {
+func NewAuthHandler(service AuthService, log *slog.Logger) (*AuthHandler, error) {
 	if log == nil {
-		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		return nil, fmt.Errorf("%w: logger", ErrNilDependency)
 	}
+
 	return &AuthHandler{
 		service: service,
 		log:     log,
-	}
+	}, nil
 }
 
 type authRequest struct {
