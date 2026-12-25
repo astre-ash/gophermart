@@ -44,6 +44,7 @@ func TestLoad(t *testing.T) {
 				LogLevel:             "info",
 				JWTSecret:            "test-secret",
 				TokenTTL:             24 * time.Hour,
+				CookieSecure:         false,
 				AccrualPollInterval:  1 * time.Second,
 				AccrualWorkers:       5,
 			},
@@ -65,6 +66,7 @@ func TestLoad(t *testing.T) {
 				LogLevel:             "info",
 				JWTSecret:            "test-secret",
 				TokenTTL:             24 * time.Hour,
+				CookieSecure:         false,
 				AccrualPollInterval:  1 * time.Second,
 				AccrualWorkers:       5,
 			},
@@ -83,6 +85,7 @@ func TestLoad(t *testing.T) {
 				"LOG_LEVEL":              "DEBUG",
 				"JWT_SECRET":             "super-secret-key",
 				"TOKEN_TTL":              "2h",
+				"COOKIE_SECURE":          "true",
 				"ACCRUAL_POLL_INTERVAL":  "500ms",
 				"ACCRUAL_WORKERS":        "8",
 			}),
@@ -93,6 +96,7 @@ func TestLoad(t *testing.T) {
 				LogLevel:             "debug",
 				JWTSecret:            "super-secret-key",
 				TokenTTL:             2 * time.Hour,
+				CookieSecure:         true,
 				AccrualPollInterval:  500 * time.Millisecond,
 				AccrualWorkers:       8,
 			},
@@ -105,6 +109,7 @@ func TestLoad(t *testing.T) {
 				"DATABASE_URI":           "postgres://env-db",
 				"ACCRUAL_SYSTEM_ADDRESS": "https://accrual.internal/",
 				"JWT_SECRET":             "super-secret-key",
+				"COOKIE_SECURE":          "false",
 			}),
 			want: config.Config{
 				RunAddress:           ":7070",
@@ -113,6 +118,7 @@ func TestLoad(t *testing.T) {
 				LogLevel:             "info",
 				JWTSecret:            "super-secret-key",
 				TokenTTL:             24 * time.Hour,
+				CookieSecure:         false,
 				AccrualPollInterval:  1 * time.Second,
 				AccrualWorkers:       5,
 			},
@@ -168,7 +174,6 @@ func TestLoad(t *testing.T) {
 			}),
 			wantErrIs: config.ErrEmptyDatabaseURI,
 		},
-
 		{
 			name:      "missing JWT secret returns ErrEmptyJWTSecret",
 			args:      []string{"-d", "postgres://db"},
@@ -238,6 +243,15 @@ func TestLoad(t *testing.T) {
 				"TOKEN_TTL":  "-5m",
 			}),
 			wantErrIs: config.ErrInvalidTokenTTL,
+		},
+		{
+			name: "invalid cookie secure value returns ErrInvalidCookieConfig",
+			args: []string{"-d", "postgres://db"},
+			lookupEnv: mapLookup(map[string]string{
+				"JWT_SECRET":    "test-secret",
+				"COOKIE_SECURE": "not-a-bool",
+			}),
+			wantErrIs: config.ErrInvalidCookieConfig,
 		},
 		{
 			name: "invalid worker count returns ErrInvalidWorkerConfig",

@@ -125,6 +125,8 @@ func TestGophermartE2E_Integration(t *testing.T) {
 		OrderService:   orderSvc,
 		BalanceService: balanceSvc,
 		TokenParser:    jwtManager,
+		TokenTTL:       time.Hour,
+		CookieSecure:   false,
 	})
 	require.NoError(t, err)
 

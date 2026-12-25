@@ -110,7 +110,6 @@ func run() error {
 			BatchLimit:   50,
 			Workers:      cfg.AccrualWorkers,
 		})
-
 		if err != nil {
 			return fmt.Errorf("init accrual worker: %w", err)
 		}
@@ -126,8 +125,9 @@ func run() error {
 		OrderService:   orderService,
 		BalanceService: balanceService,
 		TokenParser:    jwtManager,
+		TokenTTL:       cfg.TokenTTL,
+		CookieSecure:   cfg.CookieSecure,
 	})
-
 	if err != nil {
 		return fmt.Errorf("init router: %w", err)
 	}

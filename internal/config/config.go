@@ -38,6 +38,9 @@ var (
 	// ErrInvalidTokenTTL is returned when TOKEN_TTL cannot be parsed or is non-positive.
 	ErrInvalidTokenTTL = errors.New("invalid token TTL")
 
+	// ErrInvalidCookieConfig is returned when cookie settings cannot be parsed.
+	ErrInvalidCookieConfig = errors.New("invalid cookie configuration")
+
 	// ErrInvalidWorkerConfig is returned when accrual worker polling parameters are invalid.
 	ErrInvalidWorkerConfig = errors.New("invalid accrual worker configuration")
 )
@@ -61,6 +64,9 @@ type Config struct {
 
 	// TokenTTL sets the lifetime of issued JWT access tokens (env TOKEN_TTL).
 	TokenTTL time.Duration
+
+	// CookieSecure sets the Secure attribute on authentication cookies for HTTPS environments (env COOKIE_SECURE).
+	CookieSecure bool
 
 	// AccrualPollInterval defines how often the background worker polls pending orders (env ACCRUAL_POLL_INTERVAL).
 	AccrualPollInterval time.Duration
@@ -136,6 +142,14 @@ func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 				return Config{}, fmt.Errorf("%w: %w", ErrInvalidTokenTTL, err)
 			}
 			cfg.TokenTTL = ttl
+		}
+
+		if val, ok := lookupEnv("COOKIE_SECURE"); ok && strings.TrimSpace(val) != "" {
+			secure, err := strconv.ParseBool(strings.TrimSpace(val))
+			if err != nil {
+				return Config{}, fmt.Errorf("%w: %w", ErrInvalidCookieConfig, err)
+			}
+			cfg.CookieSecure = secure
 		}
 
 		if val, ok := lookupEnv("ACCRUAL_POLL_INTERVAL"); ok && strings.TrimSpace(val) != "" {

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,7 @@ func validTestRouterDeps() httpapi.RouterDeps {
 		AuthService:    &stubAuthService{},
 		OrderService:   &stubOrderService{},
 		BalanceService: &stubBalanceService{},
+		TokenTTL:       24 * time.Hour,
 	}
 }
 
@@ -47,6 +49,7 @@ func TestNewRouter_NilDependencies(t *testing.T) {
 	cases := []struct {
 		name        string
 		mutate      func(*httpapi.RouterDeps)
+		wantErrIs   error
 		wantErrPart string
 	}{
 		{
@@ -54,6 +57,7 @@ func TestNewRouter_NilDependencies(t *testing.T) {
 			mutate: func(d *httpapi.RouterDeps) {
 				d.Logger = nil
 			},
+			wantErrIs:   httpapi.ErrNilDependency,
 			wantErrPart: "logger",
 		},
 		{
@@ -61,6 +65,7 @@ func TestNewRouter_NilDependencies(t *testing.T) {
 			mutate: func(d *httpapi.RouterDeps) {
 				d.TokenParser = nil
 			},
+			wantErrIs:   httpapi.ErrNilDependency,
 			wantErrPart: "token parser",
 		},
 		{
@@ -68,6 +73,7 @@ func TestNewRouter_NilDependencies(t *testing.T) {
 			mutate: func(d *httpapi.RouterDeps) {
 				d.AuthService = nil
 			},
+			wantErrIs:   httpapi.ErrNilDependency,
 			wantErrPart: "auth service",
 		},
 		{
@@ -75,6 +81,7 @@ func TestNewRouter_NilDependencies(t *testing.T) {
 			mutate: func(d *httpapi.RouterDeps) {
 				d.OrderService = nil
 			},
+			wantErrIs:   httpapi.ErrNilDependency,
 			wantErrPart: "order service",
 		},
 		{
@@ -82,7 +89,16 @@ func TestNewRouter_NilDependencies(t *testing.T) {
 			mutate: func(d *httpapi.RouterDeps) {
 				d.BalanceService = nil
 			},
+			wantErrIs:   httpapi.ErrNilDependency,
 			wantErrPart: "balance service",
+		},
+		{
+			name: "non-positive token TTL",
+			mutate: func(d *httpapi.RouterDeps) {
+				d.TokenTTL = 0
+			},
+			wantErrIs:   httpapi.ErrInvalidConfig,
+			wantErrPart: "token TTL",
 		},
 	}
 
@@ -94,7 +110,7 @@ func TestNewRouter_NilDependencies(t *testing.T) {
 			tc.mutate(&deps)
 
 			router, err := httpapi.NewRouter(deps)
-			require.ErrorIs(t, err, httpapi.ErrNilDependency)
+			require.ErrorIs(t, err, tc.wantErrIs)
 			assert.ErrorContains(t, err, tc.wantErrPart)
 			assert.Nil(t, router)
 		})
@@ -107,6 +123,7 @@ func TestNewRouter(t *testing.T) {
 	router, err := httpapi.NewRouter(httpapi.RouterDeps{
 		Logger:      newTestLogger(),
 		TokenParser: &stubRouterTokenParser{},
+		TokenTTL:    time.Hour,
 		AuthService: &stubAuthService{
 			registerFn: func(ctx context.Context, login, password string) (string, error) {
 				return "router-token", nil
@@ -199,8 +216,16 @@ func TestNewRouter(t *testing.T) {
 
 		router.ServeHTTP(rec, req)
 
-		assert.Equal(t, stdhttp.StatusOK, rec.Code)
-		assert.Equal(t, "Bearer router-token", rec.Header().Get("Authorization"))
+		res := rec.Result()
+		defer func() {
+			_ = res.Body.Close()
+		}()
+
+		assert.Equal(t, stdhttp.StatusOK, res.StatusCode)
+		assert.Equal(t, "Bearer router-token", res.Header.Get("Authorization"))
+		cookies := res.Cookies()
+		require.Len(t, cookies, 1)
+		assert.Equal(t, int(time.Hour.Seconds()), cookies[0].MaxAge)
 	})
 
 	t.Run("POST /api/user/login routes to AuthHandler", func(t *testing.T) {
@@ -212,8 +237,16 @@ func TestNewRouter(t *testing.T) {
 
 		router.ServeHTTP(rec, req)
 
-		assert.Equal(t, stdhttp.StatusOK, rec.Code)
-		assert.Equal(t, "Bearer router-token", rec.Header().Get("Authorization"))
+		res := rec.Result()
+		defer func() {
+			_ = res.Body.Close()
+		}()
+
+		assert.Equal(t, stdhttp.StatusOK, res.StatusCode)
+		assert.Equal(t, "Bearer router-token", res.Header.Get("Authorization"))
+		cookies := res.Cookies()
+		require.Len(t, cookies, 1)
+		assert.Equal(t, int(time.Hour.Seconds()), cookies[0].MaxAge)
 	})
 
 	t.Run("protected routes reject unauthenticated requests with 401", func(t *testing.T) {

@@ -8,12 +8,16 @@ import (
 	"io"
 	"log/slog"
 	stdhttp "net/http"
+	"time"
 
 	"github.com/astre-ash/gophermart/internal/domain"
 	"github.com/astre-ash/gophermart/internal/transport/http/middleware"
 )
 
 const maxAuthBodyBytes = 1 << 20 // 1 MiB
+
+// ErrInvalidConfig is returned when HTTP handler or router configuration values are invalid.
+var ErrInvalidConfig = errors.New("invalid http configuration")
 
 // AuthService defines the user registration and authentication operations
 // required by HTTP handlers.
@@ -22,21 +26,40 @@ type AuthService interface {
 	Login(ctx context.Context, login, password string) (string, error)
 }
 
-// AuthHandler handles HTTP endpoints for user registration and authentication.
-type AuthHandler struct {
-	service AuthService
-	log     *slog.Logger
+// AuthCookieConfig configures lifetime and security attributes for authentication cookies.
+type AuthCookieConfig struct {
+	// TokenTTL sets cookie MaxAge and Expires to match the JWT token lifetime. Must be positive.
+	TokenTTL time.Duration
+
+	// Secure sets the Secure attribute on auth cookies so browsers only transmit them over HTTPS.
+	Secure bool
 }
 
-// NewAuthHandler constructs an AuthHandler with the provided service and logger.
-func NewAuthHandler(service AuthService, log *slog.Logger) (*AuthHandler, error) {
+// AuthHandler handles HTTP endpoints for user registration and authentication.
+type AuthHandler struct {
+	service      AuthService
+	log          *slog.Logger
+	tokenTTL     time.Duration
+	cookieSecure bool
+}
+
+// NewAuthHandler constructs an AuthHandler with the provided service, logger, and cookie settings.
+func NewAuthHandler(service AuthService, log *slog.Logger, cookieCfg AuthCookieConfig) (*AuthHandler, error) {
+	if service == nil {
+		return nil, fmt.Errorf("%w: auth service", ErrNilDependency)
+	}
 	if log == nil {
 		return nil, fmt.Errorf("%w: logger", ErrNilDependency)
 	}
+	if cookieCfg.TokenTTL <= 0 {
+		return nil, fmt.Errorf("%w: token TTL must be positive", ErrInvalidConfig)
+	}
 
 	return &AuthHandler{
-		service: service,
-		log:     log,
+		service:      service,
+		log:          log,
+		tokenTTL:     cookieCfg.TokenTTL,
+		cookieSecure: cookieCfg.Secure,
 	}, nil
 }
 
@@ -69,7 +92,7 @@ func (h *AuthHandler) Register(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		return
 	}
 
-	writeAuthSuccess(w, token)
+	h.writeAuthSuccess(w, token)
 }
 
 // Login handles POST /api/user/login.
@@ -96,7 +119,7 @@ func (h *AuthHandler) Login(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		return
 	}
 
-	writeAuthSuccess(w, token)
+	h.writeAuthSuccess(w, token)
 }
 
 func decodeAuthRequest(w stdhttp.ResponseWriter, r *stdhttp.Request) (authRequest, bool) {
@@ -123,13 +146,18 @@ func decodeAuthRequest(w stdhttp.ResponseWriter, r *stdhttp.Request) (authReques
 	return req, true
 }
 
-func writeAuthSuccess(w stdhttp.ResponseWriter, token string) {
+func (h *AuthHandler) writeAuthSuccess(w stdhttp.ResponseWriter, token string) {
 	w.Header().Set("Authorization", "Bearer "+token)
+
+	maxAge := max(int(h.tokenTTL.Seconds()), 1)
 
 	stdhttp.SetCookie(w, &stdhttp.Cookie{
 		Name:     middleware.AuthCookieName,
 		Value:    token,
 		Path:     "/",
+		Expires:  time.Now().UTC().Add(h.tokenTTL),
+		MaxAge:   maxAge,
+		Secure:   h.cookieSecure,
 		HttpOnly: true,
 		SameSite: stdhttp.SameSiteLaxMode,
 	})

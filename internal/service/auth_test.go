@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 
+	"github.com/astre-ash/gophermart/internal/auth"
 	"github.com/astre-ash/gophermart/internal/domain"
 	"github.com/astre-ash/gophermart/internal/service"
 )
@@ -223,7 +225,7 @@ func TestAuthService_Login(t *testing.T) {
 			wantErrIs: domain.ErrInvalidInput,
 		},
 		{
-			name:     "unknown login maps ErrUserNotFound to ErrInvalidCredentials",
+			name:     "unknown login returns ErrInvalidCredentials even if Compare returns nil",
 			login:    "unknown",
 			password: "secret",
 			repo: &stubUserRepo{
@@ -282,4 +284,59 @@ func TestAuthService_Login(t *testing.T) {
 			assert.Equal(t, tc.wantToken, token)
 		})
 	}
+
+	t.Run("unknown login compares password against dummy hash", func(t *testing.T) {
+		t.Parallel()
+
+		compareCalled := 0
+		var comparedHash string
+		var comparedPassword string
+
+		svc, err := service.NewAuthService(
+			&stubUserRepo{
+				getFn: func(ctx context.Context, login string) (domain.User, error) {
+					return domain.User{}, domain.ErrUserNotFound
+				},
+			},
+			&stubHasher{
+				compareFn: func(hash, password string) error {
+					compareCalled++
+					comparedHash = hash
+					comparedPassword = password
+					return domain.ErrInvalidCredentials
+				},
+			},
+			&stubTokenIssuer{},
+		)
+		require.NoError(t, err)
+
+		for range 2 {
+			token, loginErr := svc.Login(context.Background(), "missing", "secret")
+			require.ErrorIs(t, loginErr, domain.ErrInvalidCredentials)
+			assert.Empty(t, token)
+		}
+
+		assert.Equal(t, 2, compareCalled)
+		assert.NotEmpty(t, comparedHash)
+		assert.Equal(t, "secret", comparedPassword)
+	})
+
+	t.Run("unknown login with real BcryptHasher returns ErrInvalidCredentials", func(t *testing.T) {
+		t.Parallel()
+
+		svc, err := service.NewAuthService(
+			&stubUserRepo{
+				getFn: func(ctx context.Context, login string) (domain.User, error) {
+					return domain.User{}, domain.ErrUserNotFound
+				},
+			},
+			auth.NewBcryptHasher(bcrypt.MinCost),
+			&stubTokenIssuer{},
+		)
+		require.NoError(t, err)
+
+		token, loginErr := svc.Login(context.Background(), "missing", "secret")
+		require.ErrorIs(t, loginErr, domain.ErrInvalidCredentials)
+		assert.Empty(t, token)
+	})
 }

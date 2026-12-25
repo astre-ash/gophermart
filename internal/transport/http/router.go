@@ -27,10 +27,13 @@ type RouterDeps struct {
 	OrderService   OrderService
 	BalanceService BalanceService
 	TokenParser    middleware.TokenParser
+	TokenTTL       time.Duration
+	CookieSecure   bool
 }
 
 // NewRouter builds and configures the root HTTP handler with global middlewares and routes.
-// It returns ErrNilDependency if any required dependency in deps is nil.
+// It returns ErrNilDependency if any required dependency in deps is nil, or ErrInvalidConfig
+// if configuration parameters such as TokenTTL are invalid.
 func NewRouter(deps RouterDeps) (stdhttp.Handler, error) {
 	if err := validateRouterDeps(deps); err != nil {
 		return nil, err
@@ -46,7 +49,10 @@ func NewRouter(deps RouterDeps) (stdhttp.Handler, error) {
 		return nil, fmt.Errorf("init auth middleware: %w", err)
 	}
 
-	authHandler, err := NewAuthHandler(deps.AuthService, deps.Logger)
+	authHandler, err := NewAuthHandler(deps.AuthService, deps.Logger, AuthCookieConfig{
+		TokenTTL: deps.TokenTTL,
+		Secure:   deps.CookieSecure,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("init auth handler: %w", err)
 	}
@@ -107,6 +113,9 @@ func validateRouterDeps(deps RouterDeps) error {
 
 	case deps.BalanceService == nil:
 		return fmt.Errorf("%w: balance service", ErrNilDependency)
+
+	case deps.TokenTTL <= 0:
+		return fmt.Errorf("%w: token TTL must be positive", ErrInvalidConfig)
 
 	default:
 		return nil
