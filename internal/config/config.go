@@ -3,6 +3,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,7 +31,7 @@ var (
 	// ErrEmptyDatabaseURI is returned when the PostgreSQL connection URI is not provided.
 	ErrEmptyDatabaseURI = errors.New("database URI cannot be empty")
 
-	// ErrEmptyJWTSecret is returned when the JWT signing secret is not provided.
+	// ErrEmptyJWTSecret is returned when the JWT signing secret is missing or required in secure mode.
 	ErrEmptyJWTSecret = errors.New("JWT secret cannot be empty")
 
 	// ErrInvalidAccrualURL is returned when the accrual system address is not a valid HTTP or HTTPS URL.
@@ -60,12 +62,17 @@ type Config struct {
 	LogLevel string
 
 	// JWTSecret is the HMAC signing key for authentication tokens (env JWT_SECRET).
+	// When omitted in Load while CookieSecure is false, an ephemeral random secret is generated.
 	JWTSecret string
+
+	// JWTSecretEphemeral reports whether JWTSecret was generated automatically for the current process.
+	JWTSecretEphemeral bool
 
 	// TokenTTL sets the lifetime of issued JWT access tokens (env TOKEN_TTL).
 	TokenTTL time.Duration
 
 	// CookieSecure sets the Secure attribute on authentication cookies for HTTPS environments (env COOKIE_SECURE).
+	// When true, an explicit non-empty JWT_SECRET is required.
 	CookieSecure bool
 
 	// AccrualPollInterval defines how often the background worker polls pending orders (env ACCRUAL_POLL_INTERVAL).
@@ -80,7 +87,8 @@ type LookupEnvFunc func(key string) (string, bool)
 
 // Load parses configuration from CLI arguments and environment variables.
 // Precedence order from highest to lowest is: CLI flags, non-empty environment
-// variables, and built-in defaults.
+// variables, and built-in defaults. If JWT_SECRET is unset or blank when CookieSecure
+// is false, Load generates a random 256-bit ephemeral secret.
 func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 	cfg := Config{
 		RunAddress:          defaultRunAddress,
@@ -169,6 +177,13 @@ func Load(args []string, lookupEnv LookupEnvFunc) (Config, error) {
 		}
 	}
 
+	if strings.TrimSpace(cfg.JWTSecret) == "" {
+		var secret [32]byte
+		_, _ = rand.Read(secret[:])
+		cfg.JWTSecret = hex.EncodeToString(secret[:])
+		cfg.JWTSecretEphemeral = true
+	}
+
 	cfg.RunAddress = strings.TrimSpace(cfg.RunAddress)
 	cfg.DatabaseURI = strings.TrimSpace(cfg.DatabaseURI)
 	cfg.AccrualSystemAddress = strings.TrimRight(strings.TrimSpace(cfg.AccrualSystemAddress), "/")
@@ -190,7 +205,7 @@ func (c Config) Validate() error {
 		return ErrEmptyDatabaseURI
 	}
 
-	if strings.TrimSpace(c.JWTSecret) == "" {
+	if strings.TrimSpace(c.JWTSecret) == "" || (c.CookieSecure && c.JWTSecretEphemeral) {
 		return ErrEmptyJWTSecret
 	}
 

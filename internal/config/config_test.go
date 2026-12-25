@@ -175,22 +175,10 @@ func TestLoad(t *testing.T) {
 			wantErrIs: config.ErrEmptyDatabaseURI,
 		},
 		{
-			name:      "missing JWT secret returns ErrEmptyJWTSecret",
-			args:      []string{"-d", "postgres://db"},
-			lookupEnv: mapLookup(nil),
-			wantErrIs: config.ErrEmptyJWTSecret,
-		},
-		{
-			name:      "nil lookupEnv returns ErrEmptyJWTSecret",
-			args:      []string{"-d", "postgres://db"},
-			lookupEnv: nil,
-			wantErrIs: config.ErrEmptyJWTSecret,
-		},
-		{
-			name: "whitespace JWT secret returns ErrEmptyJWTSecret",
+			name: "missing JWT secret with COOKIE_SECURE=true returns ErrEmptyJWTSecret",
 			args: []string{"-d", "postgres://db"},
 			lookupEnv: mapLookup(map[string]string{
-				"JWT_SECRET": "   ",
+				"COOKIE_SECURE": "true",
 			}),
 			wantErrIs: config.ErrEmptyJWTSecret,
 		},
@@ -302,6 +290,72 @@ func TestLoad(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestLoad_EphemeralJWTSecret(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		lookupEnv config.LookupEnvFunc
+	}{
+		{
+			name:      "missing JWT_SECRET generates ephemeral secret",
+			lookupEnv: mapLookup(nil),
+		},
+		{
+			name:      "nil lookupEnv generates ephemeral secret",
+			lookupEnv: nil,
+		},
+		{
+			name: "whitespace JWT_SECRET generates ephemeral secret",
+			lookupEnv: mapLookup(map[string]string{
+				"JWT_SECRET": "   ",
+			}),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg1, err := config.Load([]string{"-d", "postgres://db"}, tc.lookupEnv)
+			require.NoError(t, err)
+			assert.True(t, cfg1.JWTSecretEphemeral)
+			assert.Len(t, cfg1.JWTSecret, 64)
+
+			cfg2, err := config.Load([]string{"-d", "postgres://db"}, tc.lookupEnv)
+			require.NoError(t, err)
+			assert.True(t, cfg2.JWTSecretEphemeral)
+			assert.NotEqual(t, cfg1.JWTSecret, cfg2.JWTSecret)
+		})
+	}
+}
+
+func TestConfig_Validate(t *testing.T) {
+	t.Parallel()
+
+	base := config.Config{
+		RunAddress:          ":8080",
+		DatabaseURI:         "postgres://db",
+		JWTSecret:           "secret",
+		TokenTTL:            time.Hour,
+		AccrualPollInterval: time.Second,
+		AccrualWorkers:      1,
+	}
+
+	emptySecret := base
+	emptySecret.JWTSecret = ""
+	require.ErrorIs(t, emptySecret.Validate(), config.ErrEmptyJWTSecret)
+
+	whitespaceSecret := base
+	whitespaceSecret.JWTSecret = "   "
+	require.ErrorIs(t, whitespaceSecret.Validate(), config.ErrEmptyJWTSecret)
+
+	ephemeralInSecureMode := base
+	ephemeralInSecureMode.CookieSecure = true
+	ephemeralInSecureMode.JWTSecretEphemeral = true
+	require.ErrorIs(t, ephemeralInSecureMode.Validate(), config.ErrEmptyJWTSecret)
 }
 
 func TestLoad_HelpPrintsUsageToStderr(t *testing.T) {

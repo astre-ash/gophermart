@@ -51,6 +51,10 @@ func run() error {
 		return fmt.Errorf("init logger: %w", err)
 	}
 
+	if cfg.JWTSecretEphemeral {
+		log.Warn("JWT_SECRET is not set; using ephemeral signing key (tokens will not survive restart)")
+	}
+
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURI)
 	if err != nil {
 		return fmt.Errorf("connect postgres: %w", err)
