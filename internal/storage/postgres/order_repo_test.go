@@ -18,6 +18,41 @@ import (
 	"github.com/astre-ash/gophermart/migrations"
 )
 
+func newIsolatedTestPool(t *testing.T, ctx context.Context, dsn, prefix string) *pgxpool.Pool {
+	t.Helper()
+
+	adminPool, err := postgres.NewPool(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(adminPool.Close)
+
+	schema := fmt.Sprintf("test_%s_%d", prefix, time.Now().UnixNano())
+	quotedSchema := pgx.Identifier{schema}.Sanitize()
+
+	_, err = adminPool.Exec(ctx, "CREATE SCHEMA "+quotedSchema)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		dropCtx, dropCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer dropCancel()
+		_, _ = adminPool.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+quotedSchema+" CASCADE")
+	})
+
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
+	if poolCfg.ConnConfig.RuntimeParams == nil {
+		poolCfg.ConnConfig.RuntimeParams = make(map[string]string)
+	}
+	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema
+
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	require.NoError(t, pool.Ping(ctx))
+	require.NoError(t, postgres.Migrate(ctx, pool, migrations.FS))
+
+	return pool
+}
+
 func TestNewOrderRepository_NilPool(t *testing.T) {
 	t.Parallel()
 
@@ -107,11 +142,7 @@ func TestOrderRepository_AccrualLifecycle_Integration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	pool, err := postgres.NewPool(ctx, dsn)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	require.NoError(t, postgres.Migrate(ctx, pool, migrations.FS))
+	pool := newIsolatedTestPool(t, ctx, dsn, "accrual_lifecycle")
 
 	userRepo, err := postgres.NewUserRepository(pool)
 	require.NoError(t, err)
@@ -123,9 +154,6 @@ func TestOrderRepository_AccrualLifecycle_Integration(t *testing.T) {
 	suffix := time.Now().UnixNano()
 	user, err := userRepo.CreateUser(ctx, fmt.Sprintf("accrual_u_%d", suffix), "hash")
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", user.ID)
-	})
 
 	numProcessed := fmt.Sprintf("%d11", suffix)
 	numInvalid := fmt.Sprintf("%d22", suffix)
@@ -169,41 +197,14 @@ func TestOrderRepository_FairPolling_Integration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	adminPool, err := postgres.NewPool(ctx, dsn)
-	require.NoError(t, err)
-	t.Cleanup(adminPool.Close)
-
-	suffix := time.Now().UnixNano()
-	schema := fmt.Sprintf("test_fair_poll_%d", suffix)
-	quotedSchema := pgx.Identifier{schema}.Sanitize()
-
-	_, err = adminPool.Exec(ctx, "CREATE SCHEMA "+quotedSchema)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		dropCtx, dropCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer dropCancel()
-		_, _ = adminPool.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+quotedSchema+" CASCADE")
-	})
-
-	poolCfg, err := pgxpool.ParseConfig(dsn)
-	require.NoError(t, err)
-	if poolCfg.ConnConfig.RuntimeParams == nil {
-		poolCfg.ConnConfig.RuntimeParams = make(map[string]string)
-	}
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema
-
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	require.NoError(t, pool.Ping(ctx))
-	require.NoError(t, postgres.Migrate(ctx, pool, migrations.FS))
+	pool := newIsolatedTestPool(t, ctx, dsn, "fair_polling")
 
 	userRepo, err := postgres.NewUserRepository(pool)
 	require.NoError(t, err)
 	orderRepo, err := postgres.NewOrderRepository(pool)
 	require.NoError(t, err)
 
+	suffix := time.Now().UnixNano()
 	user, err := userRepo.CreateUser(ctx, fmt.Sprintf("fair_poll_u_%d", suffix), "hash")
 	require.NoError(t, err)
 

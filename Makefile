@@ -11,7 +11,7 @@ export
 
 SHELL := /bin/bash
 
-.PHONY: build test-race clean run env-up env-down dev \
+.PHONY: build test-race lint clean run env-up env-down dev \
 		run-accrual test-unit test-integration test-cover
 
 build:
@@ -22,6 +22,10 @@ build:
 test-race:
 	@echo "Running tests with race detector..."
 	go test -v -race ./...
+
+lint:
+	@echo "Running golangci-lint..."
+	golangci-lint run ./...
 
 clean:
 	@echo "Cleaning build artifacts..."
