@@ -13,7 +13,11 @@ import (
 	"github.com/astre-ash/gophermart/internal/domain"
 )
 
-const defaultPendingOrdersLimit = 100
+const (
+	defaultPendingOrdersLimit = 100
+	defaultRetryBaseDelay     = 2 * time.Second
+	defaultMaxRetryDelay      = 60 * time.Second
+)
 
 // OrderRepository implements PostgreSQL persistence for customer orders.
 type OrderRepository struct {
@@ -90,19 +94,42 @@ func (r *OrderRepository) GetOrdersByUserID(ctx context.Context, userID int64) (
 	return orders, nil
 }
 
-// GetPendingOrders returns up to limit orders that are in non-final statuses (NEW or PROCESSING),
-// ordered from oldest to newest.
+// GetPendingOrders atomically selects and rotates up to limit eligible non-final orders
+// (NEW or PROCESSING whose next_poll_at has arrived) in fair round-robin order.
 func (r *OrderRepository) GetPendingOrders(ctx context.Context, limit int) ([]domain.Order, error) {
 	if limit <= 0 {
 		limit = defaultPendingOrdersLimit
 	}
 
 	const query = `
-		SELECT number, user_id, status, accrual::text, uploaded_at
-		FROM orders
-		WHERE status IN ('NEW', 'PROCESSING')
-		ORDER BY uploaded_at ASC
-		LIMIT $1
+		WITH picked AS (
+			SELECT number, poll_seq AS prev_poll_seq, uploaded_at
+			FROM orders
+			WHERE status IN ('NEW', 'PROCESSING')
+			  AND next_poll_at <= NOW()
+			ORDER BY poll_seq ASC, uploaded_at ASC, number ASC
+			FOR UPDATE SKIP LOCKED
+			LIMIT $1
+		),
+		ordered AS MATERIALIZED (
+			SELECT number, prev_poll_seq, uploaded_at
+			FROM picked
+			ORDER BY prev_poll_seq ASC, uploaded_at ASC, number ASC
+		),
+		ranked AS MATERIALIZED (
+			SELECT number, prev_poll_seq, uploaded_at, nextval('orders_poll_seq') AS next_poll_seq
+			FROM ordered
+		),
+		updated AS (
+			UPDATE orders o
+			SET poll_seq = r.next_poll_seq
+			FROM ranked r
+			WHERE o.number = r.number
+			RETURNING o.number, o.user_id, o.status, o.accrual::text, o.uploaded_at, r.prev_poll_seq
+		)
+		SELECT number, user_id, status, accrual, uploaded_at
+		FROM updated
+		ORDER BY prev_poll_seq ASC, uploaded_at ASC, number ASC
 	`
 
 	rows, err := r.pool.Query(ctx, query, limit)
@@ -127,8 +154,43 @@ func (r *OrderRepository) GetPendingOrders(ctx context.Context, limit int) ([]do
 	return orders, nil
 }
 
-// UpdateOrderAccrual atomically updates an order's status and optional accrual,
-// crediting the user's balance when the order transitions into PROCESSED with positive accrual.
+// ScheduleOrderRetry defers the next poll time for a non-final order using exponential backoff
+// bounded by maxDelay, leaving finalized orders untouched.
+func (r *OrderRepository) ScheduleOrderRetry(
+	ctx context.Context,
+	number string,
+	baseDelay time.Duration,
+	maxDelay time.Duration,
+) error {
+	if baseDelay <= 0 {
+		baseDelay = defaultRetryBaseDelay
+	}
+	if maxDelay <= 0 {
+		maxDelay = defaultMaxRetryDelay
+	}
+	if maxDelay < baseDelay {
+		maxDelay = baseDelay
+	}
+
+	const query = `
+		UPDATE orders
+		SET poll_attempts = poll_attempts + 1,
+		    next_poll_at = NOW() + make_interval(
+		        secs => LEAST($3::double precision, $2::double precision * POWER(2::double precision, LEAST(poll_attempts, 20)))
+		    )
+		WHERE number = $1
+		  AND status IN ('NEW', 'PROCESSING')
+	`
+
+	if _, err := r.pool.Exec(ctx, query, number, baseDelay.Seconds(), maxDelay.Seconds()); err != nil {
+		return fmt.Errorf("schedule retry for order %s: %w", number, err)
+	}
+
+	return nil
+}
+
+// UpdateOrderAccrual atomically updates an order's status and optional accrual, resets polling
+// backoff state, and credits the user's balance when transitioning into PROCESSED with positive accrual.
 // Finalized orders (INVALID or PROCESSED) are left unchanged to ensure idempotency.
 func (r *OrderRepository) UpdateOrderAccrual(
 	ctx context.Context,
@@ -151,7 +213,7 @@ func (r *OrderRepository) UpdateOrderAccrual(
 	}()
 
 	const lockOrderQuery = `
-		SELECT user_id, status
+		SELECT user_id, status, poll_attempts
 		FROM orders
 		WHERE number = $1
 		FOR UPDATE
@@ -160,8 +222,9 @@ func (r *OrderRepository) UpdateOrderAccrual(
 	var (
 		userID        int64
 		currentStatus string
+		pollAttempts  int
 	)
-	if err := tx.QueryRow(ctx, lockOrderQuery, number).Scan(&userID, &currentStatus); err != nil {
+	if err := tx.QueryRow(ctx, lockOrderQuery, number).Scan(&userID, &currentStatus, &pollAttempts); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrOrderNotFound
 		}
@@ -172,7 +235,7 @@ func (r *OrderRepository) UpdateOrderAccrual(
 	if current.IsFinal() {
 		return nil
 	}
-	if current == status && !status.IsFinal() {
+	if current == status && !status.IsFinal() && pollAttempts == 0 {
 		return nil
 	}
 
@@ -185,7 +248,9 @@ func (r *OrderRepository) UpdateOrderAccrual(
 	const updateOrderQuery = `
 		UPDATE orders
 		SET status = $1,
-		    accrual = $2::numeric
+		    accrual = $2::numeric,
+		    poll_attempts = 0,
+		    next_poll_at = NOW()
 		WHERE number = $3
 	`
 	if _, err := tx.Exec(ctx, updateOrderQuery, string(status), accrualArg, number); err != nil {

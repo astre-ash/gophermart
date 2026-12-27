@@ -5,7 +5,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -17,9 +16,10 @@ import (
 )
 
 const (
-	defaultPollInterval = 1 * time.Second
-	defaultBatchLimit   = 50
-	defaultWorkerCount  = 5
+	defaultPollInterval  = 1 * time.Second
+	defaultBatchLimit    = 50
+	defaultWorkerCount   = 5
+	defaultMaxRetryDelay = 60 * time.Second
 )
 
 // ErrNilDependency is returned when a required worker dependency is nil.
@@ -29,6 +29,7 @@ var ErrNilDependency = errors.New("worker dependency cannot be nil")
 type OrderStore interface {
 	GetPendingOrders(ctx context.Context, limit int) ([]domain.Order, error)
 	UpdateOrderAccrual(ctx context.Context, number string, status domain.OrderStatus, accrual *decimal.Decimal) error
+	ScheduleOrderRetry(ctx context.Context, number string, baseDelay, maxDelay time.Duration) error
 }
 
 // AccrualClient queries the external accrual system for order calculation results.
@@ -65,7 +66,7 @@ func NewAccrualWorker(
 	}
 
 	if log == nil {
-		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		log = slog.New(slog.DiscardHandler)
 	}
 
 	if cfg.PollInterval <= 0 {
@@ -149,12 +150,8 @@ func (w *AccrualWorker) ProcessOnce(ctx context.Context) (time.Duration, error) 
 
 	workerCount := min(w.workers, len(orders))
 	var wg sync.WaitGroup
-	wg.Add(workerCount)
-
 	for range workerCount {
-		go func() {
-			defer wg.Done()
-
+		wg.Go(func() {
 			for o := range jobs {
 				if batchCtx.Err() != nil {
 					return
@@ -166,13 +163,12 @@ func (w *AccrualWorker) ProcessOnce(ctx context.Context) (time.Duration, error) 
 					if delay > retryAfter {
 						retryAfter = delay
 					}
-
 					mu.Unlock()
 					cancelBatch()
 					return
 				}
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
@@ -184,11 +180,11 @@ func (w *AccrualWorker) processOrder(appCtx, batchCtx context.Context, order dom
 	if err != nil {
 		if errors.Is(err, accrual.ErrOrderNotRegistered) {
 			w.log.DebugContext(appCtx, "order not yet registered in accrual system", slog.String("order", order.Number))
+			w.scheduleRetry(appCtx, order.Number)
 			return 0
 		}
 
-		var rlErr *accrual.RateLimitError
-		if errors.As(err, &rlErr) {
+		if rlErr, ok := errors.AsType[*accrual.RateLimitError](err); ok {
 			return rlErr.RetryAfter
 		}
 
@@ -200,6 +196,7 @@ func (w *AccrualWorker) processOrder(appCtx, batchCtx context.Context, order dom
 			slog.String("order", order.Number),
 			slog.Any("error", err),
 		)
+		w.scheduleRetry(appCtx, order.Number)
 		return 0
 	}
 
@@ -211,6 +208,22 @@ func (w *AccrualWorker) processOrder(appCtx, batchCtx context.Context, order dom
 	}
 
 	return 0
+}
+
+func (w *AccrualWorker) scheduleRetry(ctx context.Context, orderNumber string) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	baseDelay := w.pollInterval * 2
+	maxDelay := max(defaultMaxRetryDelay, baseDelay)
+
+	if err := w.orders.ScheduleOrderRetry(ctx, orderNumber, baseDelay, maxDelay); err != nil && !errors.Is(err, context.Canceled) {
+		w.log.WarnContext(ctx, "failed to schedule order retry backoff",
+			slog.String("order", orderNumber),
+			slog.Any("error", err),
+		)
+	}
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) bool {

@@ -33,3 +33,7 @@ lefthook-local.yml
 
 # Node.js / npm dependencies
 node_modules/
+
+# Test coverage reports
+coverage.out
+coverage.html

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -156,4 +158,112 @@ func TestOrderRepository_AccrualLifecycle_Integration(t *testing.T) {
 		assert.NotEqual(t, numProcessed, o.Number)
 		assert.NotEqual(t, numInvalid, o.Number)
 	}
+}
+
+func TestOrderRepository_FairPolling_Integration(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URI")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URI is not set; skipping PostgreSQL integration test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	adminPool, err := postgres.NewPool(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(adminPool.Close)
+
+	suffix := time.Now().UnixNano()
+	schema := fmt.Sprintf("test_fair_poll_%d", suffix)
+	quotedSchema := pgx.Identifier{schema}.Sanitize()
+
+	_, err = adminPool.Exec(ctx, "CREATE SCHEMA "+quotedSchema)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		dropCtx, dropCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer dropCancel()
+		_, _ = adminPool.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+quotedSchema+" CASCADE")
+	})
+
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
+	if poolCfg.ConnConfig.RuntimeParams == nil {
+		poolCfg.ConnConfig.RuntimeParams = make(map[string]string)
+	}
+	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema
+
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	require.NoError(t, pool.Ping(ctx))
+	require.NoError(t, postgres.Migrate(ctx, pool, migrations.FS))
+
+	userRepo, err := postgres.NewUserRepository(pool)
+	require.NoError(t, err)
+	orderRepo, err := postgres.NewOrderRepository(pool)
+	require.NoError(t, err)
+
+	user, err := userRepo.CreateUser(ctx, fmt.Sprintf("fair_poll_u_%d", suffix), "hash")
+	require.NoError(t, err)
+
+	num1 := fmt.Sprintf("%d01", suffix)
+	num2 := fmt.Sprintf("%d02", suffix)
+	num3 := fmt.Sprintf("%d03", suffix)
+
+	baseTime := time.Now().UTC().Add(-10 * time.Minute)
+	for idx, num := range []string{num1, num2, num3} {
+		_, err = orderRepo.CreateOrder(ctx, user.ID, num)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, "UPDATE orders SET uploaded_at = $1 WHERE number = $2", baseTime.Add(time.Duration(idx)*time.Second), num)
+		require.NoError(t, err)
+	}
+
+	batch1, err := orderRepo.GetPendingOrders(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, batch1, 2)
+	assert.Equal(t, num1, batch1[0].Number)
+	assert.Equal(t, num2, batch1[1].Number)
+
+	batch2, err := orderRepo.GetPendingOrders(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, batch2, 2)
+	assert.Equal(t, num3, batch2[0].Number)
+	assert.Equal(t, num1, batch2[1].Number)
+
+	batch3, err := orderRepo.GetPendingOrders(ctx, 2)
+	require.NoError(t, err)
+	require.Len(t, batch3, 2)
+	assert.Equal(t, num2, batch3[0].Number)
+	assert.Equal(t, num3, batch3[1].Number)
+
+	num4 := fmt.Sprintf("%d04", suffix)
+	_, err = orderRepo.CreateOrder(ctx, user.ID, num4)
+	require.NoError(t, err)
+
+	batch4, err := orderRepo.GetPendingOrders(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, batch4, 1)
+	assert.Equal(t, num4, batch4[0].Number)
+
+	require.NoError(t, orderRepo.ScheduleOrderRetry(ctx, num1, 30*time.Second, 60*time.Second))
+	require.NoError(t, orderRepo.ScheduleOrderRetry(ctx, num2, 30*time.Second, 60*time.Second))
+	require.NoError(t, orderRepo.ScheduleOrderRetry(ctx, num3, 30*time.Second, 60*time.Second))
+
+	ready, err := orderRepo.GetPendingOrders(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, num4, ready[0].Number)
+
+	require.NoError(t, orderRepo.UpdateOrderAccrual(ctx, num1, domain.OrderStatusProcessing, nil))
+
+	readyAfterReset, err := orderRepo.GetPendingOrders(ctx, 10)
+	require.NoError(t, err)
+	numbers := make([]string, 0, len(readyAfterReset))
+	for _, o := range readyAfterReset {
+		numbers = append(numbers, o.Number)
+	}
+	assert.Contains(t, numbers, num1)
+	assert.NotContains(t, numbers, num2)
+	assert.NotContains(t, numbers, num3)
 }
