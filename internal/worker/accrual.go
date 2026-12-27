@@ -99,9 +99,11 @@ func (w *AccrualWorker) Run(ctx context.Context) error {
 	)
 
 	for {
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			w.log.Info("accrual worker stopped")
 			return nil
+		default:
 		}
 
 		retryAfter, err := w.ProcessOnce(ctx)
