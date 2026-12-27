@@ -21,7 +21,7 @@ func (s *stubTokenParser) Parse(token string) (int64, error) {
 	return s.parseFn(token)
 }
 
-func TestUserIDContext(t *testing.T) {
+func TestUserIDFromContext(t *testing.T) {
 	t.Parallel()
 
 	t.Run("returns false when user ID is absent", func(t *testing.T) {
@@ -32,22 +32,30 @@ func TestUserIDContext(t *testing.T) {
 		assert.Zero(t, uid)
 	})
 
-	t.Run("returns false when stored user ID is non-positive", func(t *testing.T) {
+	t.Run("returns true when context is populated by Auth middleware", func(t *testing.T) {
 		t.Parallel()
 
-		for _, invalidID := range []int64{0, -1} {
-			ctx := middleware.ContextWithUserID(context.Background(), invalidID)
-			uid, ok := middleware.UserIDFromContext(ctx)
-			assert.False(t, ok)
-			assert.Equal(t, invalidID, uid)
-		}
-	})
+		mw, err := middleware.Auth(&stubTokenParser{
+			parseFn: func(token string) (int64, error) {
+				return 42, nil
+			},
+		})
+		require.NoError(t, err)
 
-	t.Run("returns true when stored user ID is positive", func(t *testing.T) {
-		t.Parallel()
+		var (
+			uid int64
+			ok  bool
+		)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/protected", nil)
+		req.Header.Set("Authorization", "Bearer valid-jwt")
+		rec := httptest.NewRecorder()
 
-		ctx := middleware.ContextWithUserID(context.Background(), 42)
-		uid, ok := middleware.UserIDFromContext(ctx)
+		mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			uid, ok = middleware.UserIDFromContext(r.Context())
+			w.WriteHeader(http.StatusOK)
+		})).ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.True(t, ok)
 		assert.Equal(t, int64(42), uid)
 	})

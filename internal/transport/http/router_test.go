@@ -17,6 +17,7 @@ import (
 
 	"github.com/astre-ash/gophermart/internal/domain"
 	httpapi "github.com/astre-ash/gophermart/internal/transport/http"
+	"github.com/astre-ash/gophermart/internal/transport/http/middleware"
 )
 
 type stubRouterTokenParser struct{}
@@ -28,8 +29,42 @@ func (s *stubRouterTokenParser) Parse(token string) (int64, error) {
 	return 0, domain.ErrUnauthenticated
 }
 
+type tokenParserFunc func(token string) (int64, error)
+
+func (f tokenParserFunc) Parse(token string) (int64, error) {
+	return f(token)
+}
+
 func newTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// authenticatedContext populates ctx with userID through middleware.Auth for handler unit tests.
+func authenticatedContext(t *testing.T, ctx context.Context, userID int64) context.Context {
+	t.Helper()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	mw, err := middleware.Auth(tokenParserFunc(func(string) (int64, error) {
+		return userID, nil
+	}))
+	require.NoError(t, err)
+
+	probe := httptest.NewRequestWithContext(ctx, stdhttp.MethodGet, "/", nil)
+	probe.Header.Set("Authorization", "Bearer test-token")
+
+	var authedCtx context.Context
+	rec := httptest.NewRecorder()
+	mw(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		authedCtx = r.Context()
+		w.WriteHeader(stdhttp.StatusOK)
+	})).ServeHTTP(rec, probe)
+
+	require.Equal(t, stdhttp.StatusOK, rec.Code)
+	require.NotNil(t, authedCtx)
+	return authedCtx
 }
 
 func validTestRouterDeps() httpapi.RouterDeps {

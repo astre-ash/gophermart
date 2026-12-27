@@ -17,7 +17,6 @@ import (
 
 	"github.com/astre-ash/gophermart/internal/domain"
 	httpapi "github.com/astre-ash/gophermart/internal/transport/http"
-	"github.com/astre-ash/gophermart/internal/transport/http/middleware"
 )
 
 type stubBalanceService struct {
@@ -77,7 +76,7 @@ func TestBalanceHandler_GetBalance(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.GetBalance(rec, req)
@@ -119,7 +118,7 @@ func TestBalanceHandler_GetBalance(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.GetBalance(rec, req)
@@ -137,7 +136,7 @@ func TestBalanceHandler_GetBalance(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/balance", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.GetBalance(rec, req)
@@ -264,7 +263,7 @@ func TestBalanceHandler_Withdraw(t *testing.T) {
 			req := httptest.NewRequest(stdhttp.MethodPost, "/api/user/balance/withdraw", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			if tc.userID > 0 {
-				req = req.WithContext(middleware.ContextWithUserID(req.Context(), tc.userID))
+				req = req.WithContext(authenticatedContext(t, req.Context(), tc.userID))
 			}
 
 			rec := httptest.NewRecorder()
@@ -299,7 +298,7 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.ListWithdrawals(rec, req)
@@ -334,7 +333,7 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.ListWithdrawals(rec, req)
@@ -374,7 +373,7 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.ListWithdrawals(rec, req)
@@ -392,7 +391,7 @@ func TestBalanceHandler_ListWithdrawals(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/withdrawals", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 9))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 9))
 		rec := httptest.NewRecorder()
 
 		h.ListWithdrawals(rec, req)

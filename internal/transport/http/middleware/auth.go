@@ -23,15 +23,22 @@ type TokenParser interface {
 	Parse(token string) (int64, error)
 }
 
-// ContextWithUserID returns a copy of ctx carrying the authenticated userID.
-func ContextWithUserID(ctx context.Context, userID int64) context.Context {
+// contextWithUserID returns a copy of ctx carrying the authenticated userID.
+func contextWithUserID(ctx context.Context, userID int64) context.Context {
 	return context.WithValue(ctx, userIDContextKey, userID)
 }
 
 // UserIDFromContext extracts the authenticated user ID from ctx, if present and valid.
+// It returns (0, false) when ctx is nil, the user ID is absent, or the stored ID is not positive.
 func UserIDFromContext(ctx context.Context) (int64, bool) {
+	if ctx == nil {
+		return 0, false
+	}
 	userID, ok := ctx.Value(userIDContextKey).(int64)
-	return userID, ok && userID > 0
+	if !ok || userID <= 0 {
+		return 0, false
+	}
+	return userID, true
 }
 
 // Auth enforces user authentication via the Authorization header or AuthCookieName cookie.
@@ -55,10 +62,9 @@ func Auth(parser TokenParser) (func(http.Handler) http.Handler, error) {
 				return
 			}
 
-			ctx := ContextWithUserID(r.Context(), userID)
+			ctx := contextWithUserID(r.Context(), userID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
-
 	}, nil
 }
 

@@ -17,7 +17,6 @@ import (
 
 	"github.com/astre-ash/gophermart/internal/domain"
 	httpapi "github.com/astre-ash/gophermart/internal/transport/http"
-	"github.com/astre-ash/gophermart/internal/transport/http/middleware"
 )
 
 type stubOrderService struct {
@@ -165,7 +164,7 @@ func TestOrdersHandler_Upload(t *testing.T) {
 			req := httptest.NewRequest(stdhttp.MethodPost, "/api/user/orders", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "text/plain")
 			if tc.userID > 0 {
-				req = req.WithContext(middleware.ContextWithUserID(req.Context(), tc.userID))
+				req = req.WithContext(authenticatedContext(t, req.Context(), tc.userID))
 			}
 
 			rec := httptest.NewRecorder()
@@ -198,7 +197,7 @@ func TestOrdersHandler_List(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/orders", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 11))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 11))
 		rec := httptest.NewRecorder()
 
 		h.List(rec, req)
@@ -241,7 +240,7 @@ func TestOrdersHandler_List(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/orders", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 11))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 11))
 		rec := httptest.NewRecorder()
 
 		h.List(rec, req)
@@ -281,7 +280,7 @@ func TestOrdersHandler_List(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/orders", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 11))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 11))
 		rec := httptest.NewRecorder()
 
 		h.List(rec, req)
@@ -299,7 +298,7 @@ func TestOrdersHandler_List(t *testing.T) {
 		require.NoError(t, err)
 
 		req := httptest.NewRequest(stdhttp.MethodGet, "/api/user/orders", nil)
-		req = req.WithContext(middleware.ContextWithUserID(req.Context(), 11))
+		req = req.WithContext(authenticatedContext(t, req.Context(), 11))
 		rec := httptest.NewRecorder()
 
 		h.List(rec, req)
